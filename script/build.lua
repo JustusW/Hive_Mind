@@ -276,14 +276,35 @@ local function pass_node_evolution_gate(entity, player_index)
   end
 
   -- Count hive_node entities already in this network. Hives don't count.
+  --
+  -- Network resolution must use the node's own reach: chained outward
+  -- placements sit just OUTSIDE the parent network's structure ranges, so
+  -- a naked Network.resolve_at(surface, position) returns nil there and
+  -- the count comes back 0 — silently bypassing the gate for every
+  -- chain-extension build. Use Network.hives_for_position with
+  -- reach = shared.ranges.hive_node to find the chain-reachable parent
+  -- network, then resolve at one of those hives' positions to get the
+  -- full member list with the correct node count.
   local existing = 0
-  local network = Network.resolve_at(entity.surface, entity.position)
+  local reach = shared.ranges.hive_node
+  local parent_hives = Network.hives_for_position(entity.surface, entity.position, reach)
+  local network
+  if parent_hives and parent_hives[1] then
+    network = Network.resolve_at(entity.surface, parent_hives[1].position)
+  end
   if network and network.members then
     for _, m in ipairs(network.members) do
       if m.kind == "node" and m.entity and m.entity.valid and m.entity ~= entity then
         existing = existing + 1
       end
     end
+  end
+  -- Diagnostic: log gate evaluation when telemetry is on. Catches future
+  -- regressions where the count comes back wrong.
+  if shared.feature_enabled("hm-debug-telemetry") then
+    log(("[hm-gate] node placement tick=%d existing=%d evo=%.4f required=%.4f")
+        :format(game.tick, existing, current_evo,
+                existing * ((shared.network and shared.network.evolution_step) or 0.05)))
   end
   -- New node will be the (existing + 1)th, requiring threshold = existing * step.
   local step     = (shared.network and shared.network.evolution_step) or 0.05

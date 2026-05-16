@@ -170,6 +170,15 @@ local function refill_loadout(player)
   if not inv then return end
   local force = player.force
 
+  -- Items whose lifecycle is managed outside the watchdog and must not be
+  -- stripped even when their gating recipe is disabled. The hm-hive item
+  -- under Hive Anchor Binding is one-shot: handed out by
+  -- Anchor.ensure_hive_available, consumed by placement, re-granted on
+  -- network collapse. Its recipe stays disabled the entire time, so a
+  -- naive strip on disabled-recipe would erase the player's only Hive
+  -- item the first watchdog tick after join.
+  local anchor_binding_on = shared.feature_enabled("hm-anchor-binding")
+
   local quickbar = {}
   for _, entry in ipairs(buildable_items) do
     local recipe = force.recipes[entry.recipe]
@@ -185,13 +194,24 @@ local function refill_loadout(player)
       -- items. Without this, a setting flipped off mid-save (or a save
       -- migrated from a build where the recipe was always enabled) would
       -- leave the item in inventory and the director could still place it.
-      local held = holding_count(player, entry.item)
-      if held > 0 then
-        local cursor = player.cursor_stack
-        if cursor and cursor.valid_for_read and cursor.name == entry.item then
-          cursor.clear()
+      local externally_managed =
+        anchor_binding_on and entry.item == shared.items.hive
+      if not externally_managed then
+        local held = holding_count(player, entry.item)
+        if held > 0 then
+          local cursor = player.cursor_stack
+          if cursor and cursor.valid_for_read and cursor.name == entry.item then
+            cursor.clear()
+          end
+          inv.remove{name = entry.item, count = held}
         end
-        inv.remove{name = entry.item, count = held}
+      else
+        -- The externally-managed item still belongs in the quickbar so the
+        -- player can see and place it. Add it to the pinned slots even
+        -- though the watchdog isn't responsible for refilling it.
+        if holding_count(player, entry.item) > 0 then
+          quickbar[#quickbar + 1] = entry.item
+        end
       end
     end
   end

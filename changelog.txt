@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.10.2
+Date: 2026-05-16
+  Bugfixes:
+    - Evolution gate no longer silently passes every chain-extended node placement. The gate's network resolution used to call Network.resolve_at without the node's own reach; chained-outward placements sit just outside the parent network's box, so the resolution returned nil, the "existing nodes" count came back as 0, and the threshold became 0 - which every current evolution trivially passes. The gate now uses Network.hives_for_position with reach = shared.ranges.hive_node to find the chain-reachable parent network, then resolves the full member list from one of those hives' positions.
+    - Anchor-bound players no longer lose their Hive item to the loadout watchdog. The watchdog's strip-disabled-item branch (added in 0.10.1 for the debug-vent leak) was erasing the hm-hive item that Anchor.ensure_hive_available hands out on join, because the hive recipe is intentionally disabled under anchor binding. The watchdog now exempts items whose lifecycle is managed externally; today that is hm-hive under hm-anchor-binding.
+---------------------------------------------------------------------------------------------------
 Version: 0.10.1
 Date: 2026-05-16
   Bugfixes:
