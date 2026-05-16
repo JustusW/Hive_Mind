@@ -115,6 +115,38 @@ script.on_configuration_changed(function()
     Network.ensure_chest_at_primary(hive)
   end
 
+  -- Debug-vent migration: the recipe prototype used to ship enabled = true,
+  -- which leaked the recipe to the engineer's player force regardless of
+  -- the hm-debug-vent setting. Walk every non-hive force and disable
+  -- hm-pollution-generator explicitly. Force.configure on the hive force
+  -- re-enables it there if the setting is on. Idempotent and cheap.
+  for _, force in pairs(game.forces) do
+    if force.name ~= shared.force_name then
+      local recipe = force.recipes[shared.recipes.pollution_generator]
+      if recipe then recipe.enabled = false end
+    end
+  end
+  -- Strip any debug-vent items that engineers crafted on the player force
+  -- under the old prototype. Directors get their own strip through the
+  -- loadout watchdog; this catches non-director players who can't be
+  -- otherwise reached.
+  for _, player in pairs(game.players) do
+    if player and player.valid and player.force.name ~= shared.force_name then
+      local inv = player.get_main_inventory()
+      if inv then
+        local n = inv.get_item_count(shared.items.pollution_generator)
+        if n and n > 0 then
+          inv.remove{name = shared.items.pollution_generator, count = n}
+        end
+      end
+      local cursor = player.cursor_stack
+      if cursor and cursor.valid_for_read
+         and cursor.name == shared.items.pollution_generator then
+        cursor.clear()
+      end
+    end
+  end
+
   -- Defensive cleanup for the pheromone-burst rework: clear any in-flight
   -- record (a stale started_tick from an earlier broken build would otherwise
   -- be picked up as still-active) and strip stranded hm-pheromones items

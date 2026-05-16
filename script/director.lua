@@ -178,6 +178,21 @@ local function refill_loadout(player)
         inv.insert{name = entry.item, count = 1}
       end
       quickbar[#quickbar + 1] = entry.item
+    else
+      -- Recipe is currently disabled (tech not yet researched, startup
+      -- setting off, etc.). Strip the matching item from the director's
+      -- inventory + cursor so the loadout reflects only currently-buildable
+      -- items. Without this, a setting flipped off mid-save (or a save
+      -- migrated from a build where the recipe was always enabled) would
+      -- leave the item in inventory and the director could still place it.
+      local held = holding_count(player, entry.item)
+      if held > 0 then
+        local cursor = player.cursor_stack
+        if cursor and cursor.valid_for_read and cursor.name == entry.item then
+          cursor.clear()
+        end
+        inv.remove{name = entry.item, count = held}
+      end
     end
   end
 

@@ -79,14 +79,18 @@ local recipes =
     ingredients = {},
     results = {{type = "item", name = shared.items.pheromone_vent, amount = 1}}
   },
-  -- Debug pollution generator: free, always enabled. Gate behind a startup
-  -- setting before shipping (see design.md "Debug fixtures").
+  -- Debug pollution generator: free, prototype-disabled. Force.configure on
+  -- the hive force re-enables it via the always-enabled set when the
+  -- hm-debug-vent startup setting is on; every non-hive force inherits the
+  -- disabled default. Previously enabled = true at the prototype, which
+  -- leaked the recipe to the engineer's player force regardless of the
+  -- setting (see design.md "Debug fixtures").
   {
     type = "recipe",
     name = shared.recipes.pollution_generator,
     localised_name = {"recipe-name." .. shared.recipes.pollution_generator},
     subgroup = subgroup_other,
-    enabled = true,
+    enabled = false,
     energy_required = 0.5,
     ingredients = {},
     results = {{type = "item", name = shared.items.pollution_generator, amount = 1}}
