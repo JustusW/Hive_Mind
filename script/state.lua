@@ -18,6 +18,7 @@
 --   active_pheromone     nil | { surface_index, position, target_size, gather_count, seen_units, started_tick }
 --   pending_anchor_constructions [unit_number] = { entity, owner_player_index, deadline_tick }
 --   guidance             { seen = { [<milestone>] = true } } — first-time onboarding flags
+--   recede_queue         list of in-flight creep-recede jobs, drained by Creep.recede_tick
 --   telemetry_recruit    transient counters reset on scan flush
 --
 -- All state lives under storage.hive_reboot. `storage` is the Factorio 2.0
@@ -60,6 +61,7 @@ function M.get()
   if not state.pending_anchor_constructions then state.pending_anchor_constructions = {} end
   if not state.guidance              then state.guidance              = { seen = {} } end
   if not state.guidance.seen         then state.guidance.seen         = {} end
+  if not state.recede_queue          then state.recede_queue          = {} end
   return state
 end
 

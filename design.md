@@ -256,6 +256,42 @@ The mod must not interfere with non-joined players (engineers on the vanilla `pl
 - Edge fuzzing: a deterministic per-tile hash (`tile_noise(tx, ty)` over world coordinates) gates placement on the outermost rings so the silhouette breaks free of a perfect square without producing fingers. Interior layers (layer ≤ max_radius − 2) always place. Layer max_radius − 1 places at ~90%, layer max_radius at ~65%, and a single extension ring at max_radius + 1 places at ~30%. The hash is pure over (tx, ty), so save/load reproduces the same edge pattern; growth stops one ring beyond max_radius.
 - Once a hive or node's cursor passes the extension ring (`creep_layer > max_radius + 1`), `Creep.tick` short-circuits its iteration for that member — fully-grown rings cost nothing in the tick loop. Without this, the outer loop kept walking every hive on every 3-tick tick even though `place_organic_creep` itself returned immediately.
 
+### Creep recede
+
+When a `hm-hive` or `hm-hive-node` is removed (combat, mine-cancel, network collapse), the creep it placed must recede — otherwise orphaned creep keeps damaging the engineer's structures under Hive Supremacy, and visually misleads the player about where the hive's reach ends.
+
+Recede is **queued and amortised**, not synchronous. A naive synchronous walk of the dying entity's bounding box would do ~10 600 `surface.get_tile` calls per hive death (52 ms+ in worst cases) and worse on cascading network collapse; the queue keeps per-tick work bounded regardless of how many hives die in the same tick.
+
+`Creep.recede_at(surface, position, max_radius)` is the entry point. Called from `Death.on_removed` for both `hm-hive` and `hm-hive-node` branches after the dying entity has been untrack'd (so the eventual survivor walk sees the final set). The function does NOT walk tiles inline; it pushes a job onto `state.recede_queue`:
+
+```lua
+{
+  surface_index = N,
+  cx = ..., cy = ..., r = max_radius + 1,
+  x0, x1, y0, y1,   -- bounding box in tile coords
+  tx = x0, ty = y0  -- cursor for resume
+}
+```
+
+`Creep.recede_tick()` runs on the creep cadence (`intervals.creep = 3` ticks). Each tick processes up to `shared.creep.recede_tiles_per_call` tiles (default 500) drained from the head of the queue. Survivors are gathered fresh at the start of each resume window: every `hm-hive` (via `Hive.all()`) and every `hm-hive-node` (via `state.hive_nodes`) on the same surface whose box could overlap the dying entity's. Each survivor entry carries its centre and its own `max_radius`. Re-gathering on resume keeps the survivor set live — a hive that died between job enqueue and a later resume window is no longer counted as covering, and any newly-placed hive is.
+
+Per-tile gate: walk every tile in `[(tx, ty) ... (x1, y1)]` until the budget is exhausted. If the tile is `hm-creep`, ask whether any survivor covers it: `|dx| ≤ r_sv + 1` AND `|dy| ≤ r_sv + 1` AND `pass_edge_noise(layer, r_sv, tx, ty)` returns true (the same deterministic per-tile gate used during growth). A tile passes a survivor's gate if the survivor either has already placed creep there or will place it once its growth cursor reaches that ring. Either way the tile is "owned" by that survivor and stays.
+
+For uncovered tiles, batch a revert into one `surface.set_tiles(reverts, true)` call per resume window. Each entry is `{name = hidden, position = {tx, ty}}` where `hidden = surface.get_hidden_tile(...)` if available, else `"grass-1"` (the engine's default substrate). Hidden-tile records survive save/load because `set_tiles` with `correct_tiles = true` stores the prior tile by default.
+
+Cursor advances row-major within the box; the job is popped from the queue when `tx > x1`. The queue lives in `storage` so a save mid-recede resumes correctly on load. Invalid `surface_index` (surface deleted) pops the job.
+
+Performance budget:
+
+- Default budget 500 tiles per 3-tick window = ~167 tiles/tick = ~0.5–1 ms/tick at most.
+- Hive box ≈ 10 600 tiles → ~21 windows × 3 ticks ≈ 1 s wall to fully recede.
+- Cascading network collapse with N orphans queues N+1 jobs; total wall time scales linearly (~1 s + ~0.25 s per orphan).
+- Engineer damage exposure during the recede window: Hive Supremacy damage is `max_health / (lifetime × 60)` per tick, so 1 s of exposure ≈ 1.7% of building HP for buildings, ~3.3% for trees. Trivial.
+
+The recede is not gated on Hive Supremacy. Even without it, creep visually disappearing is what the player expects when a hive dies; the supremacy-damage fix is incidental.
+
+Tunable: `shared.creep.recede_tiles_per_call` (default 500). Raise for faster visual recede at the cost of per-tick budget; lower if a perf log shows the creep tick getting heavy on cascading deaths.
+
 ## Hive Supremacy
 
 When `hm-hive-supremacy` is researched, a damage tick inflicts damage on anything standing on the hive's creep tile that isn't an approved inhabitant.

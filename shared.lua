@@ -318,6 +318,18 @@ shared.creep_tiles_per_call =
   hive_node = 4
 }
 
+-- Creep recede settings. When a hive or hive_node is removed, the creep it
+-- placed must revert to the underlying terrain unless another surviving
+-- source still covers the tile. A naive synchronous walk of the bounding
+-- box would be ~10K get_tile calls per hive death; instead we queue jobs
+-- and drain them on the creep tick. recede_tiles_per_call is the budget
+-- per drain (every shared.intervals.creep ticks); raise for faster visual
+-- recede at the cost of per-tick budget.
+shared.creep =
+{
+  recede_tiles_per_call = 500
+}
+
 shared.creature_roles =
 {
   attract = "attract",

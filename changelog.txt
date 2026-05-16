@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.10.1
+Date: 2026-05-16
+  Bugfixes:
+    - Hive tech tree is no longer visible on the engineer's force. Every hm-* technology now ships with enabled = false at the prototype level; Force.configure flips them on for the hive force only. Engineer players no longer see hive research mixed into their vanilla tree.
+    - Engineer can place vanilla ghosts again. Build.on_built now returns early when the placed entity is not on the hive force, so the mod's pollution-charge / worker-dispatch / obstruction pipeline never touches engineer placements. The previous build was destroying any ghost on any force and printing "No hive in range".
+    - Debug pollution vent is now properly gated behind its startup setting. The recipe prototype is default-disabled (was enabled = true, which leaked the recipe to the engineer's force regardless of the setting). A migration in on_configuration_changed disables the recipe on every non-hive force and strips lingering vent items from engineer inventories. The loadout watchdog also strips items whose recipe is currently disabled, so directors who had the item under a previous build see it removed within a watchdog tick.
+    - Creep recedes when its source is destroyed. When a hive or hive node dies, any creep tile no longer covered by a surviving source's range reverts to the underlying terrain. Tiles still covered by another hive or node stay. The work is queued and drained on the creep cadence at ~500 tiles per resume so cascading network collapses don't cause a lag spike. Under Hive Supremacy this means the engineer's structures stop being damaged the moment the source dies.
+---------------------------------------------------------------------------------------------------
 Version: 0.10.0
 Date: 2026-05-16
   Features:

@@ -46,7 +46,10 @@ local function on_tick(event)
 
   if tick % shared.intervals.supply    == 0 then Telemetry.measure("supply",    Lab.tick_supply)             end
   if tick % shared.intervals.workers   == 0 then Telemetry.measure("workers",   Workers.tick)                end
-  if tick % shared.intervals.creep     == 0 then Telemetry.measure("creep",     Creep.tick)                  end
+  if tick % shared.intervals.creep     == 0 then
+    Telemetry.measure("creep",        Creep.tick)
+    Telemetry.measure("creep.recede", Creep.recede_tick)
+  end
   if tick % shared.intervals.labels    == 0 then Telemetry.measure("labels",    Labels.tick)                 end
   if tick % shared.intervals.loadout   == 0 then Telemetry.measure("loadout",   Director.refill_all_loadouts) end
   if tick % shared.intervals.supremacy == 0 then Telemetry.measure("supremacy", Supremacy.tick)              end

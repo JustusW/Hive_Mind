@@ -135,6 +135,149 @@ local function place_organic_creep(entity, record, max_radius, attempts)
   return placed > 0
 end
 
+-- Diagnostic logger for the recede path. Quiet unless hm-debug-telemetry
+-- is on; flips on the same toggle as the rest of the perf logging.
+local function log_recede(msg)
+  if not shared.feature_enabled("hm-debug-telemetry") then return end
+  log("[hm-creep] " .. msg)
+end
+
+-- Gather surviving creep sources (hives + nodes) on `surface` whose
+-- bounding box could overlap a dying source at (cx, cy) with reach r.
+-- Called each time recede_tick resumes a job so the survivor set stays
+-- current — a hive that died between enqueue and resume is no longer a
+-- cover; a newly-built node is.
+local function gather_survivors(surface, cx, cy, r)
+  local survivors = {}
+  for _, hive in pairs(Hive.all()) do
+    if hive and hive.valid and hive.surface == surface then
+      local sx = math.floor(hive.position.x + 0.5)
+      local sy = math.floor(hive.position.y + 0.5)
+      local sr = shared.creep_radius.hive
+      if math.abs(sx - cx) <= r + sr + 1
+         and math.abs(sy - cy) <= r + sr + 1 then
+        survivors[#survivors + 1] = { cx = sx, cy = sy, r = sr }
+      end
+    end
+  end
+  local s = State.get()
+  for _, node_data in pairs(s.hive_nodes) do
+    local node = node_data and node_data.entity
+    if node and node.valid and node.surface == surface then
+      local sx = math.floor(node.position.x + 0.5)
+      local sy = math.floor(node.position.y + 0.5)
+      local sr = shared.creep_radius.hive_node
+      if math.abs(sx - cx) <= r + sr + 1
+         and math.abs(sy - cy) <= r + sr + 1 then
+        survivors[#survivors + 1] = { cx = sx, cy = sy, r = sr }
+      end
+    end
+  end
+  return survivors
+end
+
+-- Enqueue a recede job for the area around (surface, position) where the
+-- source had a creep radius of `max_radius`. Called from Death.on_removed
+-- for both hm-hive and hm-hive-node branches after the dying entity has
+-- been untrack'd. The actual tile walk happens later, on Creep.recede_tick.
+function M.recede_at(surface, position, max_radius)
+  if not (surface and surface.valid and position and max_radius) then return end
+  if max_radius < 0 then return end
+
+  local r = max_radius + 1
+  local cx = math.floor(position.x + 0.5)
+  local cy = math.floor(position.y + 0.5)
+
+  local s = State.get()
+  s.recede_queue = s.recede_queue or {}
+  s.recede_queue[#s.recede_queue + 1] =
+  {
+    surface_index = surface.index,
+    cx = cx, cy = cy, r = r,
+    x0 = cx - r, x1 = cx + r,
+    y0 = cy - r, y1 = cy + r,
+    tx = cx - r, ty = cy - r
+  }
+  log_recede(("enqueue pos=(%d,%d) r=%d queue_size=%d")
+             :format(cx, cy, r, #s.recede_queue))
+end
+
+-- Drain up to `recede_tiles_per_call` tiles from the recede queue. Runs
+-- on the creep cadence (every shared.intervals.creep ticks). When the
+-- queue is empty this is essentially a single nil-check; the cost is
+-- bounded regardless of how many recedes are in flight.
+function M.recede_tick()
+  local s = State.get()
+  local q = s.recede_queue
+  if not q or #q == 0 then return end
+
+  local budget = (shared.creep and shared.creep.recede_tiles_per_call) or 500
+  local total_reverted = 0
+
+  while budget > 0 and #q > 0 do
+    local job = q[1]
+    local surface = game.surfaces and game.surfaces[job.surface_index]
+    if not (surface and surface.valid) then
+      table.remove(q, 1)
+    else
+      local survivors = gather_survivors(surface, job.cx, job.cy, job.r)
+      local revert = {}
+
+      while budget > 0 do
+        local tx, ty = job.tx, job.ty
+        local tile = surface.get_tile(tx, ty)
+        if tile and tile.valid and shared.is_creep_tile(tile.name) then
+          local covered = false
+          for _, sv in ipairs(survivors) do
+            local dx = math.abs(tx - sv.cx)
+            local dy = math.abs(ty - sv.cy)
+            local layer = math.max(dx, dy)
+            if layer <= sv.r + 1 and pass_edge_noise(layer, sv.r, tx, ty) then
+              covered = true
+              break
+            end
+          end
+          if not covered then
+            local hidden
+            local ok, value = pcall(surface.get_hidden_tile, surface, {tx, ty})
+            if ok and value then hidden = value end
+            revert[#revert + 1] = {
+              name = hidden or "grass-1",
+              position = {tx, ty}
+            }
+          end
+        end
+        budget = budget - 1
+
+        -- Advance cursor row-major.
+        job.ty = job.ty + 1
+        if job.ty > job.y1 then
+          job.ty = job.y0
+          job.tx = job.tx + 1
+        end
+
+        -- Job complete when the cursor walks past the right edge.
+        if job.tx > job.x1 then break end
+      end
+
+      if #revert > 0 then
+        surface.set_tiles(revert, true)
+        total_reverted = total_reverted + #revert
+      end
+
+      if job.tx > job.x1 then
+        log_recede(("complete pos=(%d,%d) r=%d"):format(job.cx, job.cy, job.r))
+        table.remove(q, 1)
+      end
+    end
+  end
+
+  if total_reverted > 0 then
+    log_recede(("drain reverted=%d queue_remaining=%d budget_left=%d")
+               :format(total_reverted, #q, budget))
+  end
+end
+
 function M.tick()
   local hive_attempts = shared.creep_tiles_per_call.hive
   local node_attempts = shared.creep_tiles_per_call.hive_node

@@ -108,6 +108,7 @@ These rules describe **recipe** placement (where the recipe shows in the craftin
 - Hive workers belonging to the collapsed network die.
 - Existing per-hive death rule still applies: storage chests release stored creatures as live units before destruction.
 - Player-placed biter/spitter spawners and worm turrets are **not** destroyed. They live on the enemy force after the build-time swap and stay where they were. The hive can re-claim them by building a new hive within recruitment range — same as any wild nest.
+- **Creep recedes.** When a hive or hive node is destroyed, the creep it placed reverts to the underlying terrain unless another surviving hive or node's range still covers it. With Hive Supremacy active, this means the engineer's structures stop being damaged the moment a source dies; without Supremacy the visual effect is the same. Creep covered by multiple sources stays until the last covering source dies.
 
 ## Hive Supremacy
 

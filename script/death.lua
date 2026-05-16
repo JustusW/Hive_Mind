@@ -10,6 +10,7 @@ local Hive    = require("script.hive")
 local Network = require("script.network")
 local Vent    = require("script.vent")
 local Anchor  = require("script.anchor")
+local Creep   = require("script.creep")
 
 local M = {}
 
@@ -218,6 +219,14 @@ function M.on_removed(event)
   local entity = event.entity
   if not (entity and entity.valid) then return end
 
+  -- Capture position + surface up front: the entity is still valid here
+  -- but most of the cleanup paths below destroy it, invalidating the
+  -- LuaEntity wrapper. Creep.recede_at runs at the end of the branch and
+  -- needs these values.
+  local dying_position = entity.position
+  local dying_surface  = entity.surface
+  local dying_name     = entity.name
+
   if entity.name == shared.entities.hive then
     -- Shared-storage rule: the network only collapses when EVERY hive in
     -- it is destroyed. Killing one hive while another survives just merges
@@ -272,8 +281,17 @@ function M.on_removed(event)
         Anchor.ensure_hive_available(game.get_player(player_index))
       end
     end
+    -- Recede creep no longer covered by a surviving source. After the
+    -- untrack / collapse passes above, Hive.all() and state.hive_nodes
+    -- reflect the final survivor set; uncovered tiles revert to their
+    -- hidden tile (set_tiles stored that when we placed creep).
+    Creep.recede_at(dying_surface, dying_position, shared.creep_radius.hive)
   elseif entity.name == shared.entities.hive_node then
     Hive.untrack_node(entity)
+    -- Recede creep around the dying node. Other hive_nodes and all hives
+    -- on the same surface still cover some of these tiles via their own
+    -- ranges; the recede only reverts tiles no survivor's pattern covers.
+    Creep.recede_at(dying_surface, dying_position, shared.creep_radius.hive_node)
   elseif entity.name == shared.entities.hive_lab then
     Hive.untrack_lab(entity)
   elseif entity.name == shared.entities.pheromone_vent then
