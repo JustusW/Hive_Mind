@@ -29,6 +29,7 @@ local Workers   = require("script.workers")
 local Vent      = require("script.vent")
 local Anchor    = require("script.anchor")
 local Network   = require("script.network")
+local Guidance  = require("script.guidance")
 
 local M = {}
 
@@ -329,10 +330,16 @@ function M.on_built(event)
     -- behaviour — destroy previous, live immediately, refund the cursor.
     if entity.name == shared.entities.hive then
       if shared.feature_enabled("hm-anchor-binding") then
+        -- first_hive guidance is deferred to Anchor.tick's complete branch
+        -- (fires when the 30-second construction window closes), so the
+        -- message lands after the construction-started one finishes
+        -- telling the player to wait.
         on_anchor_placed(entity, player_index)
       else
+        -- Legacy path: hive is live at placement, fire guidance now.
         on_legacy_hive_placed(entity, player_index)
         Cost.refund_player_item(player_index, shared.items.hive)
+        Guidance.on_hive_built(entity, player_index)
       end
       return
     end
@@ -383,6 +390,7 @@ function M.on_built(event)
   end
   if entity.name == shared.entities.hive_lab then
     Hive.track_lab(entity)
+    Guidance.on_lab_built(entity, player_index)
     return
   end
   if entity.name == shared.entities.pollution_generator then

@@ -9,13 +9,14 @@ local M = {}
 -- when the anchor-binding setting is OFF. With binding ON, the hive item
 -- is handed out exactly once per player on join (Anchor.ensure_hive_available).
 local function build_always_enabled()
-  local list =
-  {
-    shared.recipes.pheromones_on,
-    shared.recipes.pollution_generator
-  }
+  local list = { shared.recipes.pheromones_on }
   if not shared.feature_enabled("hm-anchor-binding") then
     list[#list + 1] = shared.recipes.hive
+  end
+  -- Debug pollution vent is off by default; only expose the recipe when
+  -- the startup setting flips it on.
+  if shared.feature_enabled("hm-debug-vent") then
+    list[#list + 1] = shared.recipes.pollution_generator
   end
   return list
 end
@@ -45,11 +46,20 @@ function M.get_enemy()
   return game.forces.enemy
 end
 
--- Permission group used by hive directors. Blocks every action a god-controller
--- could take to mine, drop, or transfer items.
+-- Default permission group used by hive directors. Blocks every action a
+-- god-controller could take to mine, drop, or transfer items. Players are
+-- moved to the "unlocked" group below for the duration of an anchor
+-- construction window (see anchor.lua) so they can mine to cancel; outside
+-- that window they live here.
 function M.get_permission_group()
   local group = game.permissions.get_group(shared.permission_group)
-  if group then return group end
+  if group then
+    -- Migrate older saves: re-assert the begin_mining block in case a
+    -- previous build (briefly, in error) flipped it off.
+    group.set_allows_action(defines.input_action.begin_mining, false)
+    group.set_allows_action(defines.input_action.begin_mining_terrain, false)
+    return group
+  end
   group = game.permissions.create_group(shared.permission_group)
   group.set_allows_action(defines.input_action.begin_mining, false)
   group.set_allows_action(defines.input_action.begin_mining_terrain, false)
@@ -58,6 +68,25 @@ function M.get_permission_group()
   group.set_allows_action(defines.input_action.inventory_transfer, false)
   group.set_allows_action(defines.input_action.stack_transfer, false)
   group.set_allows_action(defines.input_action.cursor_transfer, false)
+  return group
+end
+
+-- Transient permission group used ONLY during a player's 30-second anchor
+-- construction window. Same restrictions as the default director group
+-- EXCEPT begin_mining / begin_mining_terrain are allowed so the player can
+-- mine their in-progress anchor to cancel + refund. Anchor lifecycle code
+-- moves players between the two groups; outside the construction window
+-- nobody is in this group.
+function M.get_permission_group_unlocked()
+  local group = game.permissions.get_group(shared.permission_group_unlocked)
+  if group then return group end
+  group = game.permissions.create_group(shared.permission_group_unlocked)
+  group.set_allows_action(defines.input_action.drop_item, false)
+  group.set_allows_action(defines.input_action.fast_entity_transfer, false)
+  group.set_allows_action(defines.input_action.inventory_transfer, false)
+  group.set_allows_action(defines.input_action.stack_transfer, false)
+  group.set_allows_action(defines.input_action.cursor_transfer, false)
+  -- begin_mining + begin_mining_terrain intentionally left allowed.
   return group
 end
 

@@ -264,7 +264,9 @@ function M.on_removed(event)
     -- hive to every joined player who lost their last hive. The grant is
     -- idempotent — players who still have a hive get nothing. With anchor
     -- binding off the player crafts a new hive from the recipe instead.
-    State.get().pending_anchor_constructions[entity.unit_number] = nil
+    -- Anchor.cancel also restores the owner's permission group from the
+    -- transient "unlocked" group back to the default mining-blocked group.
+    Anchor.cancel(entity.unit_number)
     if shared.feature_enabled("hm-anchor-binding") then
       for player_index in pairs(State.get().joined_players) do
         Anchor.ensure_hive_available(game.get_player(player_index))

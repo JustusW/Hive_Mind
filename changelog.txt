@@ -1,4 +1,17 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.10.0
+Date: 2026-05-16
+  Features:
+    - In-game guidance. First-time milestone messages fire at join, first hive (on placement under legacy mode; on construction completion under Hive Anchor Binding), first creep tile, first Hive Lab, and first hive research finished. Voice is the hive's, not a tutorial system's. Each milestone fires once per save.
+    - /hm-help console command. Prints a structured summary of the core flow with conditional lines for the startup balance settings: the anchor-binding explanation appears only when Hive Anchor Binding is on; the evolution-gate explanation only when Hive Evolution Gate is on. Mechanics the world isn't using are omitted.
+    - Debug pollution vent is now gated behind a new startup setting "Debug pollution vent" (default off). Ordinary playthroughs no longer see the debug item in the loadout; sandbox testers flip the setting on.
+  Changes:
+    - Anchor mine-to-cancel works now. During the 30-second construction window the placing player is moved to a transient permission group that allows mining; mining the in-progress hive refunds the Hive item, destroys the empty storage chest, and drops the in-memory tracking. Once construction completes (or is otherwise cleared) the player returns to the default mining-blocked group. Previously the cancellation was documented but not actually wired up.
+    - Recruit-bucket cap factor doc-value corrected from 5 to 10 to match the running default (no gameplay change).
+    - Player pheromone burst gained a documented 30-second safety timeout (the timeout existed in code, was missing from the substrate; documented now).
+  Bugfixes:
+    - Removed dead constants from shared.lua: intervals.recruit and intervals.absorb (replaced by the unified scan in 0.9.0), pheromone_vent.build_cost (vent is free per requirements + design + code).
+---------------------------------------------------------------------------------------------------
 Version: 0.9.24
 Date: 2026-05-01
   Optimisations:

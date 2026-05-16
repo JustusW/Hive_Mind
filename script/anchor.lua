@@ -28,12 +28,62 @@
 --   * Anchor.cancel(entity)                           - drop pending record (called on mine/death)
 --   * Anchor.is_building(record)                      - hive-storage record query for scan/creep gates
 
-local shared = require("shared")
-local State  = require("script.state")
-local Hive   = require("script.hive")
-local Safe   = require("script.safe")
+local shared   = require("shared")
+local State    = require("script.state")
+local Hive     = require("script.hive")
+local Safe     = require("script.safe")
+local Force    = require("script.force")
+local Guidance = require("script.guidance")
 
 local M = {}
+
+-- Diagnostic logger — flips on with the hm-debug-telemetry runtime setting.
+local function log_anchor(msg)
+  if not shared.feature_enabled("hm-debug-telemetry") then return end
+  log("[hm-anchor] tick=" .. tostring(game.tick) .. " " .. msg)
+end
+
+-- True iff this player owns any in-progress anchor construction.
+local function player_has_pending(player_index)
+  if not player_index then return false end
+  local s = State.get()
+  for _, record in pairs(s.pending_anchor_constructions or {}) do
+    if record.owner_player_index == player_index
+       and record.entity and record.entity.valid then
+      return true
+    end
+  end
+  return false
+end
+
+-- Move `player_index` between the default and unlocked permission groups
+-- based on whether they currently own a pending construction. Idempotent —
+-- safe to call after any lifecycle event (start / complete / cancel / load).
+local function update_permission_group(player_index)
+  if not player_index then return end
+  local player = game.get_player(player_index)
+  if not (player and player.valid) then return end
+  Safe.call("anchor.permission_group", function()
+    if player_has_pending(player_index) then
+      player.permission_group = Force.get_permission_group_unlocked()
+      log_anchor("group=unlocked player=" .. tostring(player_index))
+    else
+      player.permission_group = Force.get_permission_group()
+      log_anchor("group=default player=" .. tostring(player_index))
+    end
+  end)
+end
+
+-- Public: re-sync every joined player's permission group against their
+-- current pending-construction state. Belt-and-braces for save/load and
+-- on_configuration_changed where the engine restores groups but our state
+-- might have shifted (e.g., a record was cleared while the world was paused).
+function M.reconcile_permission_groups()
+  local s = State.get()
+  for player_index in pairs(s.joined_players or {}) do
+    update_permission_group(player_index)
+  end
+end
 
 -- ── Item handout ───────────────────────────────────────────────────────────
 
@@ -81,7 +131,8 @@ end
 
 -- Called from Build.on_built when the player places their starter hive.
 -- The hive entity already exists; we flag it as in-construction, schedule the
--- completion deadline, and warn the player. Returns nothing.
+-- completion deadline, warn the player, and move them to the unlocked
+-- permission group so they can mine the in-progress hive to cancel.
 function M.start_construction(entity, player_index, hive_record)
   if not (entity and entity.valid and hive_record) then return end
 
@@ -96,6 +147,11 @@ function M.start_construction(entity, player_index, hive_record)
     deadline_tick       = deadline
   }
 
+  update_permission_group(player_index)
+  log_anchor("start unit=" .. tostring(entity.unit_number)
+             .. " player=" .. tostring(player_index)
+             .. " deadline=" .. tostring(deadline))
+
   if player_index then
     local player = game.get_player(player_index)
     if player and player.valid then
@@ -104,14 +160,22 @@ function M.start_construction(entity, player_index, hive_record)
   end
 end
 
--- Drop a pending construction record without doing the lock-in pass. Called
--- when the in-progress entity is mined (refund handled by Build) or destroyed.
+-- Drop a pending construction record and move the owning player back to the
+-- default (mining-blocked) permission group. Called when the in-progress
+-- entity is mined (refund + chest cleanup are handled by Director) or
+-- destroyed.
 function M.cancel(entity_or_unit_number)
   local s = State.get()
   local key = entity_or_unit_number
   if type(key) == "table" and key.unit_number then key = key.unit_number end
   if not key then return end
+  local record = s.pending_anchor_constructions[key]
   s.pending_anchor_constructions[key] = nil
+  if record then
+    log_anchor("cancel unit=" .. tostring(key)
+               .. " player=" .. tostring(record.owner_player_index))
+    update_permission_group(record.owner_player_index)
+  end
 end
 
 -- True if a hive storage record indicates the hive is still in its 30-second
@@ -177,6 +241,14 @@ function M.tick()
     if record then
       complete(record.entity, Hive.get_storage(record.entity))
       s.pending_anchor_constructions[unit_number] = nil
+      log_anchor("complete unit=" .. tostring(unit_number)
+                 .. " player=" .. tostring(record.owner_player_index))
+      update_permission_group(record.owner_player_index)
+      -- Anchor-binding path: fire the first_hive guidance now that the
+      -- construction window has closed and the hive is live. With anchor
+      -- binding off the legacy path in build.lua fires this immediately
+      -- on placement instead.
+      Guidance.on_hive_built(record.entity, record.owner_player_index)
     end
   end
 end

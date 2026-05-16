@@ -17,6 +17,7 @@
 --   vent_cursor          number (rotating index for the per-tick vent arrival scan, 0.9.0)
 --   active_pheromone     nil | { surface_index, position, target_size, gather_count, seen_units, started_tick }
 --   pending_anchor_constructions [unit_number] = { entity, owner_player_index, deadline_tick }
+--   guidance             { seen = { [<milestone>] = true } } — first-time onboarding flags
 --   telemetry_recruit    transient counters reset on scan flush
 --
 -- All state lives under storage.hive_reboot. `storage` is the Factorio 2.0
@@ -57,6 +58,8 @@ function M.get()
   if not state.pheromone_vents       then state.pheromone_vents       = {} end
   if state.vent_cursor               == nil then state.vent_cursor    = 0  end
   if not state.pending_anchor_constructions then state.pending_anchor_constructions = {} end
+  if not state.guidance              then state.guidance              = { seen = {} } end
+  if not state.guidance.seen         then state.guidance.seen         = {} end
   return state
 end
 

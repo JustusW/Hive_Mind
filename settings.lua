@@ -25,6 +25,17 @@ data:extend(
     default_value = false,
     order         = "b"
   },
+  -- Debug fixture: free-placement pollution emitter used for sandbox tuning.
+  -- Off by default so ordinary playthroughs never see it. When off, the
+  -- recipe is left out of Force.build_always_enabled and the loadout
+  -- watchdog won't refill the item.
+  {
+    type          = "bool-setting",
+    name          = "hm-debug-vent",
+    setting_type  = "startup",
+    default_value = false,
+    order         = "c"
+  },
   -- Debug telemetry. When off, Telemetry.flush_* is a no-op and the
   -- script-output/hm-debug.txt file stays untouched. Default off so end
   -- users get a quiet save folder; turn on for tuning sessions.

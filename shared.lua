@@ -2,6 +2,10 @@ local shared = {}
 
 shared.force_name = "hivemind"
 shared.permission_group = "hm-hive-director"
+-- Transient permission group: same as the default director group but with
+-- begin_mining allowed. Players are moved here for the duration of an
+-- anchor's 30-second construction window so they can mine to cancel.
+shared.permission_group_unlocked = "hm-hive-director-unlocked"
 shared.creature_item_prefix = "hm-creature-"
 
 shared.gui =
@@ -106,8 +110,9 @@ shared.ranges =
 
 shared.intervals =
 {
-  recruit   = 120,
-  absorb    = 30,
+  -- Note: intervals.recruit and intervals.absorb were removed in 0.9.0. The
+  -- unified scan (intervals.scan) replaces both — recruit and absorb fire
+  -- from inside Scan.tick on a work-spread rotation.
   supply    = 60,
   workers   = 6,    -- ghost-fulfilment dispatcher
   creep     = 3,
@@ -272,9 +277,7 @@ shared.pheromone_vent =
   -- Per-vent mode multiplier on the tech-adjusted base size.
   mode_factor    = { small = 0.5, default = 1.0, large = 2.0 },
   -- Tile radius around a vent in which biters count as "arrived".
-  arrival_radius = 3,
-  -- Build cost (pollution) — same as a hive node by default.
-  build_cost     = 200
+  arrival_radius = 3
 }
 
 -- Hive Supremacy: damage applied to non-hive entities standing on creep,

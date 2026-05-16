@@ -28,7 +28,7 @@ You play a hive mind, not an engineer. You direct biters instead of crafting cir
 This section describes behavior when the **Hive Anchor Binding** startup setting is enabled. When the setting is off the section does not apply: the Hive recipe is always available, placement is instant, the hive is freely minable, and re-placing destroys the previous hive (legacy 0.9.16 behavior).
 
 - On join you receive a single Hive item. Scout the map (you're on the god controller — fly anywhere, no time pressure) and pick your spot carefully.
-- Placing the Hive starts a **30-second construction**. A chat message warns you: "Hive construction started. It is extremely hard to move and will permanently bind your hive to this position." The construction is firm — there is no cancellation. The 30 seconds exist as a commitment window: enough time to think "wait, this is the wrong spot" before the engineer can react, but not enough time to relocate cheaply.
+- Placing the Hive starts a **30-second construction**. A chat message warns you: "Hive construction started. It is extremely hard to move and will permanently bind your hive to this position." During those 30 seconds you may mine the in-progress hive to refund the Hive item and pick a different spot — this is the one escape hatch, and it closes the moment construction completes. The warning + the 30-second window exist together: enough time to read the message, look at the placement, and decide whether to back out before the position is locked.
 - Once the 30 seconds elapse the hive becomes live: recruitment starts, creep starts spreading, the storage chest activates, and the hive can no longer be mined. The placement is permanent.
 - The network only collapses when **every** hive in it is destroyed. Losing one hive (anchor or promoted) while another survives keeps the network alive: the dead hive's storage merges into the surviving hives' shared pool, the network continues operating from whoever remains. Storage is shared across every hive in the network — there is one effective resource pool, not one per hive.
 - The hive is endless: if all your hives are destroyed, the network collapses (existing rule) and you receive a fresh Hive item to plant a new anchor wherever you choose. Losing the network is painful — pollution and creature stockpile are gone, the standing creep is now useless terrain, and the new anchor's 30-second construction restarts the commitment cycle — but it is not run-ending.
@@ -60,6 +60,7 @@ These rules describe **recipe** placement (where the recipe shows in the craftin
 - The disgorge releases enough stored creatures to feed the burst — a small multiple of X — not the whole stockpile. Triggering pheromones on a network with thousands of stored creatures does not dump them all in one freeze; the rest stay in storage for future bursts.
 - Once **X biters** have arrived (X = the same `attack_group_size` a default-mode Pheromone Vent uses, scaled by Attack Group Size tech), they form an autonomous attack group and disperse — the engine routes them onward toward player infrastructure.
 - Only one active pheromone burst exists at a time. Crafting **Release Pheromones** again before X have arrived **cancels** the previous gather (no group is dispatched). Crafting it after the group has already dispatched is fine — the new gather starts; the dispersed group runs its course independently.
+- A 30-second safety timeout clears a burst that never reaches X — so a burst placed somewhere with no biters in attack range eventually releases recruitment back to normal instead of permanently diverting it.
 
 ## Pheromone Vent
 
@@ -136,6 +137,24 @@ Once **Hive Supremacy** is researched, anything on creep that isn't part of the 
 - Pheromone Vent is a single-shot tech, prerequisite Small Worms, that unlocks the Pheromone Vent recipe.
 - Attack Group Size is an infinite tech (+2 per level, cost ramps), prerequisite Pheromone Vent, that increases the dispatch threshold of every Pheromone Vent.
 - The vanilla tech tree is hidden on the hive force.
+
+## Player guidance
+
+The mod ships just-in-time onboarding signals at first-time milestones and a re-readable help command, so a new player can pick up the core flow without leaving the game.
+
+- **First-time milestones.** Each of these prints a one-line chat message the first time it happens in the save and never again:
+  - Joining the hive.
+  - First Hive placed (legacy) / Hive construction completed (anchor binding) — fires when the hive becomes live, so the message lands when the player can actually act on it. With anchor binding off this is the moment of placement; with anchor binding on it is the moment the 30-second construction window closes.
+  - First creep tile spread — confirms Hive Labs are now unlocked.
+  - First Hive Lab placed.
+  - First hive research finished.
+- **`/hm-help` console command.** Prints a structured summary of the core mechanics: join → place hive → watch pollution → place nodes → build labs → research → expand. Re-readable on demand. Works in single-player and multiplayer. The summary branches by startup settings — the anchor-binding explanation is included only when **Hive Anchor Binding** is on, and the evolution-gate explanation only when **Hive Evolution Gate** is on. Mechanics the world is not using are omitted so the player isn't reading rules that don't apply.
+- Tooltips on items, entities, and techs lean toward "what does the player do with this" rather than pure description.
+- Voice is the hive's, not a tutorial system's: messages read as observations from the hive about itself, never as imperative tutorial prompts.
+
+## Debug fixtures
+
+- **Pollution Vent** (debug) — a free-to-place emitter that injects ~1000 active drills' worth of pollution per tick into the world. Hidden behind a startup setting **Hive Mind Reworked — Debug pollution vent** (default **off**). When off the recipe, the loadout entry, and the item are all unavailable; flipping the setting on and restarting the world makes the recipe appear in the director's loadout. Intended for testing creep growth, recruitment pressure, and supremacy on hive-only sandbox saves; ordinary playthroughs should leave it off.
 
 ## Non-goals
 

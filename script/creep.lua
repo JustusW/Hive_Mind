@@ -24,10 +24,11 @@
 -- When a hive's creep first spreads we also flip the hive-labs tech to
 -- researched (gameplay event unlocking the lab recipe).
 
-local shared = require("shared")
-local State  = require("script.state")
-local Hive   = require("script.hive")
-local Anchor = require("script.anchor")
+local shared   = require("shared")
+local State    = require("script.state")
+local Hive     = require("script.hive")
+local Anchor   = require("script.anchor")
+local Guidance = require("script.guidance")
 
 local M = {}
 
@@ -165,6 +166,10 @@ function M.tick()
           local recipe = hive.force.recipes[shared.recipes.hive_lab]
           if recipe then recipe.enabled = true end
         end
+        -- First creep tile on any hive triggers the first_creep guidance.
+        -- Guidance.fire is idempotent so calling it on every placed-tick
+        -- is cheap (no-op after the first fire).
+        Guidance.on_creep_first_tile(hive)
       end
     end
   end

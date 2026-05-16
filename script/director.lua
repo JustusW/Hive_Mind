@@ -15,6 +15,7 @@ local Creatures = require("script.creatures")
 local Anchor    = require("script.anchor")
 local Network   = require("script.network")
 local Safe      = require("script.safe")
+local Guidance  = require("script.guidance")
 
 local M = {}
 
@@ -206,6 +207,7 @@ function M.join(player)
     Anchor.ensure_hive_available(player)
   end
   player.print({"gui.hm-hive-joined"})
+  Guidance.on_join(player)
 end
 
 -- Mark `player` as having permanently refused the hive. Idempotent. Hides the
@@ -238,11 +240,53 @@ end
 
 local queued_restorations = {}
 
+-- Per-player same-tick flag set by on_player_mined_entity when the mined
+-- entity is an in-progress anchor (the one mining exception — see anchor.lua
+-- docstring + design.md "Cancellation path"). on_player_mined_item consults
+-- it to preserve the refunded hm-hive item instead of stripping it.
+local anchor_cancel_pending = {}
+
+-- Diagnostic logger — flips on with the hm-debug-telemetry runtime setting.
+local function log_anchor(msg)
+  if not shared.feature_enabled("hm-debug-telemetry") then return end
+  log("[hm-anchor] tick=" .. tostring(game.tick) .. " " .. msg)
+end
+
 function M.on_player_mined_entity(event)
   local player = game.get_player(event.player_index)
   if not M.is_player(player) then return end
-  if event.buffer then event.buffer.clear() end
+
   local entity = event.entity
+  if entity and entity.valid and entity.name == shared.entities.hive then
+    -- Anchor-cancel escape hatch: an in-progress anchor (still inside its
+    -- 30-second construction window) is the one entity a hive director may
+    -- actually keep mined. Refund the hm-hive item by leaving event.buffer
+    -- alone; flag the player so on_player_mined_item skips its strip.
+    local s = State.get()
+    local pending = s.pending_anchor_constructions[entity.unit_number]
+    if pending and pending.deadline_tick and game.tick < pending.deadline_tick then
+      -- on_player_mined_entity does NOT fire the on_entity_died family, so
+      -- Death.on_removed won't run for this entity. Clean up the chest and
+      -- the in-memory tracking records here. The chest is empty: recruitment
+      -- skips in-construction hives (Scan.tick checks Anchor.is_building),
+      -- so no creatures or pollution accumulate during the 30s window.
+      Anchor.cancel(entity.unit_number)
+      local chest = Hive.get_chest(entity)
+      if chest and chest.valid then chest.destroy() end
+      Hive.untrack(entity)
+
+      anchor_cancel_pending[event.player_index] = game.tick
+      log_anchor("cancel player=" .. tostring(event.player_index)
+                 .. " unit=" .. tostring(entity.unit_number))
+      player.print({"message.hm-anchor-construction-cancelled"})
+      return
+    end
+  end
+
+  -- Default path: the director can't keep what they mined. Clear the buffer
+  -- (item never reaches inventory) and queue the entity for re-creation on
+  -- the next tick so the world reverts.
+  if event.buffer then event.buffer.clear() end
   if entity and entity.valid then
     queued_restorations[#queued_restorations + 1] =
     {
@@ -259,6 +303,15 @@ end
 function M.on_player_mined_item(event)
   local player = game.get_player(event.player_index)
   if not M.is_player(player) then return end
+
+  -- Anchor-cancel path: leave the hm-hive item in inventory as the refund.
+  -- Flag is set in on_player_mined_entity the same tick and consumed here.
+  if anchor_cancel_pending[event.player_index] == game.tick then
+    anchor_cancel_pending[event.player_index] = nil
+    log_anchor("refund_preserved player=" .. tostring(event.player_index))
+    return
+  end
+
   local inv = player.get_main_inventory()
   if inv and event.item_stack then
     inv.remove{name = event.item_stack.name, count = event.item_stack.count}
@@ -301,6 +354,10 @@ function M.on_player_respawned(event)
   local player = game.get_player(event.player_index)
   if not M.is_player(player) then return end
   M.apply(player)
+  -- apply() always assigns the default (mining-blocked) permission group.
+  -- If this player has a pending anchor construction, swap them back into
+  -- the unlocked group so the 30-second cancel window keeps working.
+  Anchor.reconcile_permission_groups()
   refill_loadout(player)
 end
 

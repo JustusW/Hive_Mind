@@ -30,6 +30,7 @@ local Pheromone = require("script.pheromone")
 local Anchor    = require("script.anchor")
 local Promote   = require("script.promote")
 local Reconcile = require("script.reconcile")
+local Guidance  = require("script.guidance")
 
 -- ── Tick scheduler ───────────────────────────────────────────────────────────
 
@@ -74,6 +75,7 @@ script.on_init(function()
   State.get()
   Force.configure(Force.get_hive())
   Force.get_permission_group()
+  Force.get_permission_group_unlocked()
   Director.update_all_hive_buttons()
   Pheromone.reset()
   Labels.cleanup_legacy_labels()
@@ -86,6 +88,8 @@ script.on_configuration_changed(function()
   local s = State.get()
   Force.configure(Force.get_hive())
   Force.get_permission_group()
+  Force.get_permission_group_unlocked()
+  Anchor.reconcile_permission_groups()
   Director.update_all_hive_buttons()
   Hive.invalidate_cache()
   Hive.invalidate_labs_cache()
@@ -141,6 +145,15 @@ remote.add_interface("hive_reboot",
 -- single-player and the host always have admin).
 --
 -- Usage: /hm-telemetry on | off | status
+-- Player-facing help command. Prints the guidance summary to the invoking
+-- player; conditional lines (anchor / evolution explanations) are gated on
+-- their respective startup settings inside Guidance.command_hm_help.
+commands.add_command(
+  "hm-help",
+  "Print Hive Mind Reworked help. Usage: /hm-help",
+  Guidance.command_hm_help
+)
+
 commands.add_command(
   "hm-telemetry",
   "Toggle Hive Mind Reworked debug telemetry. Usage: /hm-telemetry on|off|status",
@@ -223,6 +236,9 @@ script.on_event(e.on_player_crafted_item, timed("on_crafted", on_crafted_dispatc
 -- dispatcher instead.
 script.on_event(e.on_built_entity,     timed("on_built",           Build.on_built))
 script.on_event(e.script_raised_built, timed("on_script_built",    Build.on_built))
+
+-- First hive research completion fires the first_research guidance line.
+script.on_event(e.on_research_finished, timed("on_research_finished", Guidance.on_research_finished))
 
 -- Removal pipeline. Worker deaths route into Workers so the dispatcher can
 -- requeue an in-flight job whose unit got killed.
