@@ -12,6 +12,10 @@ local function make_tech(name, icon_path, order, prerequisites, effects)
     order = order,
     prerequisites = prerequisites or {},
     effects = effects or {},
+    -- Default-disabled so non-hive forces (engineer's player force, etc.)
+    -- never see the hive tree. Force.configure flips this to true on the
+    -- hive force only.
+    enabled = false,
     unit =
     {
       count = 50,
@@ -97,6 +101,7 @@ techs[#techs + 1] =
       effect_description = {"effect-description." .. shared.technologies.hive_supremacy}
     }
   },
+  enabled = false,
   unit =
   {
     count = shared.supremacy.research_packs,
@@ -118,6 +123,7 @@ techs[#techs + 1] =
   order = "z[hive]-f[pheromone-vent]",
   prerequisites = {shared.technologies.worms_small},
   effects = {unlock(shared.recipes.pheromone_vent)},
+  enabled = false,
   unit =
   {
     count = 100,
@@ -148,6 +154,7 @@ techs[#techs + 1] =
       effect_description = {"effect-description." .. shared.technologies.attack_group_size}
     }
   },
+  enabled = false,
   unit =
   {
     count_formula = "2^(L-1)*100",
@@ -174,6 +181,7 @@ techs[#techs + 1] =
       effect_description = {"effect-description." .. shared.technologies.attraction_reach}
     }
   },
+  enabled = false,
   unit =
   {
     count_formula = "2^(L-1)*100",

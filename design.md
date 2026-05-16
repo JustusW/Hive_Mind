@@ -233,6 +233,13 @@ Priority when picking the destination of a recruited biter:
 - Direct placements are refused before charging (item refunded, entity destroyed, message printed). Ghost placements are refused inside `fulfill_ghost`.
 - Hive-side entities carry the `"not-deconstructable"` prototype flag (data/prototypes/entities.lua → `lock_decon`), so the engine refuses any deconstruction mark up front. There is no `on_marked_for_deconstruction` handler — the prototype flag is the single mechanism. Earlier versions had a script-side cancel-on-mark loop; it was removed because Factorio 2.0 raises when `cancel_deconstruction(force)` is called for a force that isn't authorised to cancel the mark on that entity, and because the prototype flag is a simpler, race-free contract anyway.
 
+## Engineer-force interaction
+
+The mod must not interfere with non-joined players (engineers on the vanilla `player` force). Two specific guards exist:
+
+- **Tech visibility**: every `hm-*` technology prototype is shipped with `enabled = false` so the tech defaults to invisible on every force. `Force.configure`'s tech-enable pass re-enables `hm-*` techs only on the hive force, which is also the only force whose Force.configure ever runs. Engineers therefore never see the hive tech tree mixed into their own.
+- **Ghost / direct-build pipeline**: `Build.on_built` returns early when the placed entity (or ghost) is not on the hive force. The pollution-charge, worker-dispatch, obstruction, and proxy-swap branches are all hive-force-only by precondition. Engineer placements (their own vanilla builds, including vanilla ghosts handed off to vanilla construction bots) flow through the engine without the mod touching them. The script-raised path inside `on_built` is exempt from this filter only because worker materialisations always produce hive-force entities by construction; the filter at the top of `on_built` is the same check either way.
+
 ## Recipes
 
 - All player-facing recipes have zero ingredients and craft in ≤0.5s.

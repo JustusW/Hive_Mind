@@ -312,6 +312,15 @@ function M.on_built(event)
   if not (entity and entity.valid) then return end
   local player_index = event.player_index
 
+  -- Engineer-force interaction: the mod's build pipeline (pollution charge,
+  -- worker dispatch, obstruction guard, proxy swap) is hive-force-only.
+  -- Engineer placements live on the vanilla `player` force and flow through
+  -- the engine's normal construction-bot path; we must not touch them or
+  -- ghosts vanish without pay and direct placements get refused. The
+  -- script-raised path inside this handler also satisfies this filter
+  -- because worker materialisations always produce hive-force entities.
+  if entity.force.name ~= shared.force_name then return end
+
   -- Ghost placements run their own pipeline.
   if entity.type == "entity-ghost" then
     fulfill_ghost(entity, player_index)
