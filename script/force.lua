@@ -4,14 +4,25 @@ local shared = require("shared")
 
 local M = {}
 
--- Recipes that should always be available to anyone on the hive force,
--- independent of any tech. The hm-hive recipe is conditional: only included
--- when the anchor-binding setting is OFF. With binding ON, the hive item
--- is handed out exactly once per player on join (Anchor.ensure_hive_available).
+-- Recipes always available to anyone on the hive force, independent of
+-- any tech.
+--   * hm-hive is NEVER in this set — anchor binding is permanent, so the
+--     hive item is only ever handed out once per player by
+--     Anchor.ensure_hive_available (initial grant + post-collapse re-grant).
+--   * hm-pheromones-on is gated on state.pheromones_unlocked — the recipe
+--     unlocks once evolution crosses shared.pheromones.unlock_evolution.
+--   * hm-pollution-generator is gated on the hm-debug-vent startup setting.
 local function build_always_enabled()
-  local list = { shared.recipes.pheromones_on }
-  if not shared.feature_enabled("hm-anchor-binding") then
-    list[#list + 1] = shared.recipes.hive
+  local list = {}
+  -- Pheromones unlock is stateful — require the runtime State module
+  -- lazily so this file doesn't import State at top level (Force is one
+  -- of the lowest modules in the dependency graph).
+  local ok, State = pcall(require, "script.state")
+  if ok and State then
+    local s = State.get()
+    if s and s.pheromones_unlocked then
+      list[#list + 1] = shared.recipes.pheromones_on
+    end
   end
   -- Debug pollution vent is off by default; only expose the recipe when
   -- the startup setting flips it on.

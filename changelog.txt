@@ -1,4 +1,19 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.11.0
+Date: 2026-05-17
+  Features:
+    - Forbidden zone. Hive directors can no longer fly the god controller into player territory unannounced. Any chunk within configurable radius of a player-force entity (any non-vehicle entity counts) is off-limits unless a hive-force unit is already in scout range of the director. Violation teleports the director back toward their nearest hive (or last permitted position pre-hive). Tunables (hm-forbidden-zone-chunk-radius default 2, hm-forbidden-zone-scout-radius default 32 tiles) live in runtime-global Mod settings for live experimentation.
+    - Pheromones unlock by evolution. The Release Pheromones recipe is locked at game start and becomes craftable when the surface's enemy evolution crosses the first node-gate threshold (0.05). At that moment a chat message announces the hive's hunting instinct waking. Saves loaded already past the threshold flip the unlock silently.
+    - Per-player, network-scoped pheromone bursts. Each player on the hive force can have at most one live burst, and the burst only diverts recruitment and disgorge in the caster's own network. Fixes the MP bug where one caster's burst dragged every player's biters and dumped every network's storage chest.
+    - Pre-hive exemption. A hive director with no live hive and no pending anchor construction is exempt from the forbidden-zone rule entirely — they may fly freely anywhere on the map, including over player territory, to pick their placement spot. Their loadout already contains only the Hive item so the only action they can perform is placing a hive; the forbidden-zone rule only kicks in once they have a live hive or a pending construction.
+  Changes:
+    - Hive Anchor Binding and Hive Evolution Gate are now permanent features. The startup booleans are removed. Legacy saves where the settings were OFF migrate cleanly: existing networks (including multi-hive ones from legacy mode) are grandfathered, the player just can't craft additional hives.
+    - Save compatibility is now a non-goal -> a goal. From this version onward, saves made on any released version must load without problems on later versions. Pre-policy saves (0.10.2 and below) may need one-shot conversions but must not crash.
+  Bugfixes:
+    - Pheromone Vents never actually dispatched. The arrival_radius (3 tiles) was tighter than the go_to_location radius (5 tiles) used to command biters toward the vent — biters that stopped at the outer ring of their walk command were invisible to the arrival counter, so gather_count never crossed attack_group_size and dispatch never fired. arrival_radius is now 6 (small margin over the command radius). Diagnostic [hm-vent] log lines on every scan + dispatch when hm-debug-telemetry is on.
+    - Forbidden-zone scout exception broadened. A director who planted their anchor inside the engineer's base (chosen during pre-hive scouting) used to get teleport-spammed every tick after the 30-second construction completed, because the scout check filtered on type = "unit" and the hive itself is a unit-spawner. The check now accepts any hive-force entity within scout_radius (hive, node, lab, biter, worker, worm, spawner), so a director can always stand next to their own foothold.
+    - Forbidden-zone tick skips offline (disconnected) MP players. The teleport / message paths were running for players who weren't connected, generating queued chat spam they'd see on reconnect. The tick now only processes connected players; when an offline player rejoins, the next tick picks them up normally.
+---------------------------------------------------------------------------------------------------
 Version: 0.10.2
 Date: 2026-05-16
   Bugfixes:

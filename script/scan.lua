@@ -18,6 +18,7 @@ local Creatures = require("script.creatures")
 local Telemetry = require("script.telemetry")
 local Vent      = require("script.vent")
 local Anchor    = require("script.anchor")
+local Network   = require("script.network")
 
 local M = {}
 
@@ -113,7 +114,11 @@ function M.tick(tick)
   local ctx = Telemetry.measure("scan.setup", Creatures.recruit_setup_tick)
   if not ctx then return end
 
-  local absorb_paused = ctx.pheromone_burst ~= nil
+  -- Per-network absorb pause: only members whose network has an active
+  -- burst skip absorption (so disgorged units aren't re-eaten). Other
+  -- networks keep absorbing normally — the global absorb_paused of the
+  -- pre-MP build was an over-broad freeze.
+  local bursts_by_network = ctx.bursts_by_network
 
   Telemetry.measure("scan.loop", function()
     for i = 0, per_tick - 1 do
@@ -131,7 +136,11 @@ function M.tick(tick)
           Telemetry.measure("recruit", function()
             Creatures.recruit_at_member(m.entity, m.kind, ctx)
           end)
-          if not absorb_paused then
+          local network = Network.cached_for_member(m.entity)
+          local paused = network and network.key
+                         and bursts_by_network
+                         and bursts_by_network[network.key] ~= nil
+          if not paused then
             if m.kind == "hive" then
               Telemetry.measure("absorb", function()
                 Creatures.absorb_at_hive(m.entity)

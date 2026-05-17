@@ -15,7 +15,8 @@
 --   recruit_buckets      [network_key]        = { tokens, last_tick, spawner_count, spawner_count_tick }
 --   pheromone_vents      [unit_number]        = { entity, placer_player_index, gather_count, seen_units, mode }
 --   vent_cursor          number (rotating index for the per-tick vent arrival scan, 0.9.0)
---   active_pheromone     nil | { surface_index, position, target_size, gather_count, seen_units, started_tick }
+--   active_pheromones    { [player_index] = { caster_player_index, surface_index, position, target_size, gather_count, seen_units, started_tick, disgorged } }
+--                        (replaces the earlier singleton active_pheromone — see design.md "Player pheromone burst" for the MP rationale)
 --   pending_anchor_constructions [unit_number] = { entity, owner_player_index, deadline_tick }
 --   guidance             { seen = { [<milestone>] = true } } — first-time onboarding flags
 --   recede_queue         list of in-flight creep-recede jobs, drained by Creep.recede_tick
@@ -62,6 +63,14 @@ function M.get()
   if not state.guidance              then state.guidance              = { seen = {} } end
   if not state.guidance.seen         then state.guidance.seen         = {} end
   if not state.recede_queue          then state.recede_queue          = {} end
+  if not state.active_pheromones     then state.active_pheromones     = {} end
+  -- Drop the legacy singleton if a save predates the per-player rewrite.
+  -- Any in-flight burst is lost — preferable to attributing it to a
+  -- specific player we can't identify.
+  if state.active_pheromone ~= nil then state.active_pheromone = nil end
+  if state.pheromones_unlocked == nil then state.pheromones_unlocked = false end
+  if not state.forbidden_zone        then state.forbidden_zone        = { last_safe = {} } end
+  if not state.forbidden_zone.last_safe then state.forbidden_zone.last_safe = {} end
   return state
 end
 

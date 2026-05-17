@@ -31,6 +31,7 @@ local Anchor    = require("script.anchor")
 local Promote   = require("script.promote")
 local Reconcile = require("script.reconcile")
 local Guidance  = require("script.guidance")
+local ForbiddenZone = require("script.forbidden_zone")
 
 -- ── Tick scheduler ───────────────────────────────────────────────────────────
 
@@ -50,7 +51,13 @@ local function on_tick(event)
     Telemetry.measure("creep",        Creep.tick)
     Telemetry.measure("creep.recede", Creep.recede_tick)
   end
-  if tick % shared.intervals.labels    == 0 then Telemetry.measure("labels",    Labels.tick)                 end
+  if tick % shared.intervals.labels    == 0 then
+    Telemetry.measure("labels",          Labels.tick)
+    Telemetry.measure("pheromone.unlock", Pheromone.check_unlock)
+  end
+  if tick % shared.intervals.forbidden_zone == 0 then
+    Telemetry.measure("forbidden_zone", ForbiddenZone.tick)
+  end
   if tick % shared.intervals.loadout   == 0 then Telemetry.measure("loadout",   Director.refill_all_loadouts) end
   if tick % shared.intervals.supremacy == 0 then Telemetry.measure("supremacy", Supremacy.tick)              end
   if tick % shared.intervals.scan      == 0 then Telemetry.measure("pheromone", Pheromone.tick)              end
@@ -159,6 +166,19 @@ script.on_configuration_changed(function()
   -- Clean up the previous version's per-hive render-object labels. The
   -- pollution read-out is now a per-player GUI element (see labels.lua).
   Labels.cleanup_legacy_labels()
+
+  -- Mandatory anchor / evolution gate migration: 0.10.2 and earlier
+  -- shipped these as startup booleans. Saves where they were OFF have a
+  -- legacy hm-hive recipe enabled on the hive force. Force.configure
+  -- (called above) already left it disabled (the recipe is no longer in
+  -- always_enabled); nothing additional to do on the state side. Legacy
+  -- multi-hive networks are grandfathered — they stay, the player just
+  -- can't craft more hives.
+
+  -- Pheromones unlock migration: if a save's current evolution is already
+  -- past the unlock threshold, set the flag silently (no awaken message
+  -- for migrants). Pheromone.check_unlock handles the live cross.
+  Pheromone.check_unlock_silent()
 end)
 
 -- ── Remote interface ─────────────────────────────────────────────────────────

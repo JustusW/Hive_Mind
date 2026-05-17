@@ -172,12 +172,11 @@ local function refill_loadout(player)
 
   -- Items whose lifecycle is managed outside the watchdog and must not be
   -- stripped even when their gating recipe is disabled. The hm-hive item
-  -- under Hive Anchor Binding is one-shot: handed out by
-  -- Anchor.ensure_hive_available, consumed by placement, re-granted on
-  -- network collapse. Its recipe stays disabled the entire time, so a
-  -- naive strip on disabled-recipe would erase the player's only Hive
-  -- item the first watchdog tick after join.
-  local anchor_binding_on = shared.feature_enabled("hm-anchor-binding")
+  -- is one-shot: handed out by Anchor.ensure_hive_available, consumed by
+  -- placement, re-granted on network collapse. Its recipe stays disabled
+  -- the entire time (anchor binding is permanent), so a naive strip on
+  -- disabled-recipe would erase the player's only Hive item the first
+  -- watchdog tick after join.
 
   local quickbar = {}
   for _, entry in ipairs(buildable_items) do
@@ -188,14 +187,10 @@ local function refill_loadout(player)
       end
       quickbar[#quickbar + 1] = entry.item
     else
-      -- Recipe is currently disabled (tech not yet researched, startup
-      -- setting off, etc.). Strip the matching item from the director's
-      -- inventory + cursor so the loadout reflects only currently-buildable
-      -- items. Without this, a setting flipped off mid-save (or a save
-      -- migrated from a build where the recipe was always enabled) would
-      -- leave the item in inventory and the director could still place it.
-      local externally_managed =
-        anchor_binding_on and entry.item == shared.items.hive
+      -- Recipe is currently disabled (tech not yet researched, etc.).
+      -- Strip the matching item from the director's inventory + cursor so
+      -- the loadout reflects only currently-buildable items.
+      local externally_managed = entry.item == shared.items.hive
       if not externally_managed then
         local held = holding_count(player, entry.item)
         if held > 0 then
@@ -235,12 +230,10 @@ function M.join(player)
   M.apply(player)
   refill_loadout(player)
   M.update_hive_buttons(player)
-  -- Hand out the starter hive item only when anchor binding is on. With
-  -- binding off the hm-hive recipe is always-enabled and the player crafts
-  -- whenever they like — handing out a starter would be redundant.
-  if shared.feature_enabled("hm-anchor-binding") then
-    Anchor.ensure_hive_available(player)
-  end
+  -- Anchor binding is permanent. Every joining player gets their one
+  -- starter hive via ensure_hive_available (idempotent — re-joins or
+  -- transient states cannot produce a duplicate item).
+  Anchor.ensure_hive_available(player)
   player.print({"gui.hm-hive-joined"})
   Guidance.on_join(player)
 end

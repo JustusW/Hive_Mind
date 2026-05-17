@@ -1,25 +1,19 @@
--- Player pheromone burst.
+-- Player pheromone burst — per-player, network-scoped.
 --
--- A one-shot, building-less pheromone vent. Crafting `hm-pheromones-on`
--- locks a position at the player's location and turns it into a temporary
--- attractor: the network's incoming biter stream (recruited + disgorged) is
--- diverted there until N biters have arrived, at which point they form an
--- engine-routed attack group and the burst clears.
+-- Each player on the hive force can have at most one live burst, keyed by
+-- their player_index. A burst only diverts recruitment / disgorge in the
+-- caster's own network — other players' networks are untouched.
 --
--- Singleton: only one instance is ever live. Re-crafting overwrites the
--- previous record (effective cancellation during gather). Re-crafting after
--- dispatch is unrelated to the dispersed group — that group is a real
--- engine attack group running on its own.
+-- State at `state.active_pheromones[player_index] = {
+--   caster_player_index, surface_index, position = {x,y}, target_size,
+--   gather_count, seen_units = {}, started_tick, disgorged
+-- }` (absent if no live burst for that player). Replaces the earlier
+-- singleton `state.active_pheromone` — see design.md "Player pheromone
+-- burst" for the MP rationale and migration.
 --
--- A hard timeout (`shared.pheromone_burst.timeout_ticks`) clears any burst
--- that has been live too long without reaching its target_size. Without
--- this, a burst placed somewhere with no biters within attack range would
--- permanently divert recruitment and pile up units around the spot.
---
--- State at `state.active_pheromone`:
---   { surface_index, position = {x,y}, target_size, gather_count,
---     seen_units = {}, started_tick, disgorged = bool }
--- or nil.
+-- Hard timeout (`shared.pheromone_burst.timeout_ticks`) clears any burst
+-- that has been live too long without reaching its target_size. Per-burst,
+-- not global, so one stuck burst doesn't affect the rest.
 
 local shared    = require("shared")
 local State     = require("script.state")
@@ -28,6 +22,12 @@ local Telemetry = require("script.telemetry")
 local Safe      = require("script.safe")
 
 local M = {}
+
+-- Diagnostic logger — flips on with the hm-debug-telemetry runtime setting.
+local function log_pheromone(msg)
+  if not shared.feature_enabled("hm-debug-telemetry") then return end
+  log("[hm-pheromone] tick=" .. tostring(game.tick) .. " " .. msg)
+end
 
 -- ── Sizing ─────────────────────────────────────────────────────────────────
 
@@ -46,9 +46,19 @@ end
 
 -- ── Public lookups ─────────────────────────────────────────────────────────
 
-function M.active(s)
+-- Active burst for a specific player, or nil. Used by callers that already
+-- know which player they're asking about.
+function M.for_player(s, player_index)
   s = s or State.get()
-  return s.active_pheromone
+  return s.active_pheromones and s.active_pheromones[player_index] or nil
+end
+
+-- All live bursts as a map keyed by caster_player_index. Used by callers
+-- that need to iterate (the recruit setup tick builds bursts_by_network
+-- from this).
+function M.all(s)
+  s = s or State.get()
+  return s.active_pheromones or {}
 end
 
 -- ── Lifecycle ──────────────────────────────────────────────────────────────
@@ -80,59 +90,130 @@ local function strip_pheromone_items(player)
   end)
 end
 
-local function start(s, surface_index, position)
-  s.active_pheromone = {
-    surface_index = surface_index,
-    position      = {x = position.x, y = position.y},
-    target_size   = target_size_now(),
-    gather_count  = 0,
-    seen_units    = {},
-    started_tick  = game.tick,
-    disgorged     = false
+local function start(s, player_index, surface_index, position)
+  s.active_pheromones = s.active_pheromones or {}
+  s.active_pheromones[player_index] = {
+    caster_player_index = player_index,
+    surface_index       = surface_index,
+    position            = {x = position.x, y = position.y},
+    target_size         = target_size_now(),
+    gather_count        = 0,
+    seen_units          = {},
+    started_tick        = game.tick,
+    disgorged           = false
   }
+  log_pheromone(("start player=%d surface=%d pos=(%.1f,%.1f) target=%d")
+                :format(player_index, surface_index, position.x, position.y,
+                        s.active_pheromones[player_index].target_size))
 end
 
 -- on_player_crafted_item handler. Only `hm-pheromones` matters; other crafts
--- are ignored. Cancels any live instance, starts a fresh one at the player's
--- current position, and consumes the produced item via the event's stack
--- handle (reliable — searching the inventory afterwards races with engine
--- delivery and was the source of the "item stuck in inventory" bug).
+-- are ignored. Cancels this player's prior burst (if any), starts a fresh
+-- one at the player's current position, and consumes the produced item via
+-- the event's stack handle.
 function M.on_crafted(event)
   if not event or not event.item_stack then return end
-  -- A sibling handler in the on_player_crafted_item dispatcher may have
-  -- already cleared the stack; reading .name on an invalid stack raises.
-  -- Bail out cleanly if so.
   if not event.item_stack.valid_for_read then return end
   if event.item_stack.name ~= shared.items.pheromones then return end
   local player = game.get_player(event.player_index)
   if not (player and player.valid and player.surface and player.surface.valid) then return end
 
-  -- Wipe the just-crafted stack before it ever lands in the player's inv,
-  -- and then sweep any leftovers (e.g. from earlier broken builds where the
-  -- item lingered).
+  -- Wipe the just-crafted stack before it ever lands in inventory, and
+  -- sweep any leftovers from earlier broken builds.
   if event.item_stack.valid_for_read then event.item_stack.clear() end
   strip_pheromone_items(player)
 
   local s = State.get()
-  start(s, player.surface.index, player.position)
+  start(s, event.player_index, player.surface.index, player.position)
 end
 
--- Cleanup hook: clear any active burst and strip leftover items from joined
--- players. Call from on_init / on_configuration_changed so save/load and
--- mod updates leave the world in a clean state.
+-- Cleanup hook: clear every active burst and strip leftover items from
+-- joined players. Called from on_init / on_configuration_changed so
+-- save/load and mod updates leave the world in a clean state. Also drops
+-- the legacy singleton `state.active_pheromone` if a save predates the
+-- per-player rewrite — state.lua's backfill also handles this, but
+-- calling here is belt-and-braces.
 function M.reset()
   local s = State.get()
-  s.active_pheromone = nil
+  s.active_pheromone  = nil
+  s.active_pheromones = {}
   for player_index in pairs(s.joined_players) do
     strip_pheromone_items(game.get_player(player_index))
+  end
+end
+
+-- ── Unlock gate ────────────────────────────────────────────────────────────
+--
+-- The hm-pheromones-on recipe is locked at game start. It becomes
+-- craftable when the surface's enemy evolution crosses the first node-gate
+-- threshold (shared.pheromones.unlock_evolution, default 0.05). At that
+-- moment the recipe enables and a chat message fires once. Saves loaded
+-- already past the threshold flip the flag silently (no migrated-save
+-- spam).
+
+local function current_max_evolution()
+  local enemy = Force.get_enemy()
+  if not (enemy and enemy.valid) then return 0 end
+  local max_evo = 0
+  if game.surfaces then
+    for _, surface in pairs(game.surfaces) do
+      if surface and surface.valid then
+        local ok, evo = pcall(enemy.get_evolution_factor, enemy, surface)
+        if ok and type(evo) == "number" and evo > max_evo then
+          max_evo = evo
+        end
+      end
+    end
+  end
+  return max_evo
+end
+
+local function unlock_threshold()
+  return (shared.pheromones and shared.pheromones.unlock_evolution) or 0.05
+end
+
+-- Apply the unlock side-effects: set the state flag, re-run Force.configure
+-- to flip the recipe on, broadcast the awaken message to joined players
+-- (unless silent = true).
+local function apply_unlock(s, silent)
+  if s.pheromones_unlocked then return end
+  s.pheromones_unlocked = true
+  local Force_mod = require("script.force")
+  Force_mod.configure(Force_mod.get_hive())
+  log_pheromone("unlocked silent=" .. tostring(silent and true or false))
+  if silent then return end
+  for player_index in pairs(s.joined_players) do
+    local p = game.get_player(player_index)
+    if p and p.valid then p.print({"message.hm-pheromones-awaken"}) end
+  end
+end
+
+-- Public: live unlock check. Runs on the labels cadence. If evolution has
+-- crossed the threshold, fire the awaken message and enable the recipe.
+function M.check_unlock()
+  local s = State.get()
+  if s.pheromones_unlocked then return end
+  if current_max_evolution() >= unlock_threshold() then
+    apply_unlock(s, false)
+  end
+end
+
+-- Public: silent unlock check. Used on save load (on_configuration_changed)
+-- to handle migrated saves whose evolution is already past the threshold
+-- without spamming the awaken message.
+function M.check_unlock_silent()
+  local s = State.get()
+  if s.pheromones_unlocked then return end
+  if current_max_evolution() >= unlock_threshold() then
+    apply_unlock(s, true)
   end
 end
 
 -- ── Disgorge integration ───────────────────────────────────────────────────
 
 -- Returns true the first time it's called for a given burst. Used by
--- creatures.lua to disgorge each hive's stored creatures exactly once when
--- a burst is created, instead of repeating every recruitment scan tick.
+-- creatures.lua to disgorge once per burst across the caster's network,
+-- instead of repeating every recruitment scan tick.
 function M.consume_disgorge_flag(burst)
   if not burst then return false end
   if burst.disgorged then return false end
@@ -142,14 +223,19 @@ end
 
 -- ── Arrival scan + dispatch ────────────────────────────────────────────────
 
-local function dispatch(s)
-  local burst = s.active_pheromone
+local function dispatch(s, burst)
   if not burst then return end
   local surface = game.surfaces and game.surfaces[burst.surface_index]
-  if not (surface and surface.valid) then s.active_pheromone = nil; return end
+  if not (surface and surface.valid) then
+    s.active_pheromones[burst.caster_player_index] = nil
+    return
+  end
 
   local hive_force = Force.get_hive()
-  if not hive_force then s.active_pheromone = nil; return end
+  if not hive_force then
+    s.active_pheromones[burst.caster_player_index] = nil
+    return
+  end
 
   Telemetry.bump_op("find")
   local in_radius = surface.find_entities_filtered{
@@ -163,11 +249,13 @@ local function dispatch(s)
     position = burst.position,
     force    = hive_force
   }
+  local member_count = 0
   if group then
     if in_radius then
       for _, unit in pairs(in_radius) do
         if unit.valid and unit.name ~= shared.entities.hive_worker then
           group.add_member(unit)
+          member_count = member_count + 1
         end
       end
     end
@@ -175,7 +263,11 @@ local function dispatch(s)
     Telemetry.bump_op("dispatch")
   end
 
-  s.active_pheromone = nil
+  log_pheromone(("dispatch player=%d members=%d pos=(%.1f,%.1f)")
+                :format(burst.caster_player_index, member_count,
+                        burst.position.x, burst.position.y))
+
+  s.active_pheromones[burst.caster_player_index] = nil
 end
 
 function M.tick()
@@ -195,45 +287,58 @@ function M.tick()
     s.pheromone_v2_migrated = true
   end
 
-  local burst = s.active_pheromone
-  if not burst then return end
-
-  -- Hard timeout. Catches stale records (post-load with corrupt timer or a
-  -- spot with no biters in attack range) so a burst can never trap
-  -- recruitment indefinitely.
-  local timeout = shared.pheromone_burst.timeout_ticks or (30 * 60)
-  if (game.tick - (burst.started_tick or 0)) > timeout then
-    s.active_pheromone = nil
-    return
-  end
-
-  local surface = game.surfaces and game.surfaces[burst.surface_index]
-  if not (surface and surface.valid) then s.active_pheromone = nil; return end
+  local bursts = s.active_pheromones
+  if not bursts or not next(bursts) then return end
 
   local hive_force = Force.get_hive()
   if not hive_force then return end
+  local timeout = shared.pheromone_burst.timeout_ticks or (30 * 60)
 
-  local found = surface.find_entities_filtered{
-    position = burst.position,
-    radius   = shared.pheromone_burst.arrival_radius,
-    force    = hive_force,
-    type     = "unit"
-  }
-  if found then
-    burst.seen_units = burst.seen_units or {}
-    for _, unit in pairs(found) do
-      if unit.valid then
-        local id = unit.unit_number
-        if id and not burst.seen_units[id] and unit.name ~= shared.entities.hive_worker then
-          burst.seen_units[id] = true
-          burst.gather_count = (burst.gather_count or 0) + 1
+  -- Iterate a snapshot of player_indexes so dispatch can clear entries
+  -- without disrupting iteration.
+  local players = {}
+  for pi in pairs(bursts) do players[#players + 1] = pi end
+
+  for _, pi in ipairs(players) do
+    local burst = bursts[pi]
+    if burst then
+      -- Hard timeout. Catches stale records (post-load with corrupt timer
+      -- or a spot with no biters in attack range).
+      if (game.tick - (burst.started_tick or 0)) > timeout then
+        log_pheromone(("timeout player=%d gather=%d/%d")
+                      :format(pi, burst.gather_count or 0, burst.target_size or 0))
+        bursts[pi] = nil
+      else
+        local surface = game.surfaces and game.surfaces[burst.surface_index]
+        if not (surface and surface.valid) then
+          bursts[pi] = nil
+        else
+          local found = surface.find_entities_filtered{
+            position = burst.position,
+            radius   = shared.pheromone_burst.arrival_radius,
+            force    = hive_force,
+            type     = "unit"
+          }
+          if found then
+            burst.seen_units = burst.seen_units or {}
+            for _, unit in pairs(found) do
+              if unit.valid then
+                local id = unit.unit_number
+                if id and not burst.seen_units[id]
+                   and unit.name ~= shared.entities.hive_worker then
+                  burst.seen_units[id] = true
+                  burst.gather_count = (burst.gather_count or 0) + 1
+                end
+              end
+            end
+          end
+
+          if (burst.gather_count or 0) >= (burst.target_size or 1) then
+            dispatch(s, burst)
+          end
         end
       end
     end
-  end
-
-  if (burst.gather_count or 0) >= (burst.target_size or 1) then
-    dispatch(s)
   end
 end
 

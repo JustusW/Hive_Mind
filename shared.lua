@@ -113,14 +113,15 @@ shared.intervals =
   -- Note: intervals.recruit and intervals.absorb were removed in 0.9.0. The
   -- unified scan (intervals.scan) replaces both — recruit and absorb fire
   -- from inside Scan.tick on a work-spread rotation.
-  supply    = 60,
-  workers   = 6,    -- ghost-fulfilment dispatcher
-  creep     = 3,
-  labels    = 30,   -- pollution-display refresh on each hive
-  loadout   = 60,   -- inventory + quickbar watchdog for hive directors
-  supremacy = 1,    -- creep-damage tick every frame (60 Hz). Anything slower lets vanilla tree regen partially restore between writes and the bar barely moves.
-  scan      = 60,   -- unified per-hive scan + telemetry flush cadence (0.9.0)
-  reconcile = 600   -- reconciler watchdog cadence (per-cache round-robin)
+  supply         = 60,
+  workers        = 6,    -- ghost-fulfilment dispatcher
+  creep          = 3,
+  labels         = 30,   -- pollution-display refresh on each hive
+  loadout        = 60,   -- inventory + quickbar watchdog for hive directors
+  supremacy      = 1,    -- creep-damage tick every frame (60 Hz). Anything slower lets vanilla tree regen partially restore between writes and the bar barely moves.
+  scan           = 60,   -- unified per-hive scan + telemetry flush cadence (0.9.0)
+  reconcile      = 600,  -- reconciler watchdog cadence (per-cache round-robin)
+  forbidden_zone = 30    -- forbidden-zone enforcement per joined player
 }
 
 -- Maximum simultaneously-in-flight workers per hive. Workers are spawned on
@@ -245,6 +246,25 @@ shared.network =
   evolution_step = 0.05
 }
 
+-- Pheromone unlock. The hm-pheromones-on recipe is locked until the
+-- world's enemy evolution crosses unlock_evolution. Default tracks the
+-- first node-gate threshold so the hunting instinct arrives in step
+-- with the player's first non-trivial expansion gate.
+shared.pheromones =
+{
+  unlock_evolution = 0.05
+}
+
+-- Forbidden zone defaults. The runtime-global settings
+-- (hm-forbidden-zone-chunk-radius, hm-forbidden-zone-scout-radius) override
+-- these at runtime; these constants are the prototype defaults and the
+-- fallback when settings aren't yet readable.
+shared.forbidden_zone =
+{
+  chunk_radius = 2,
+  scout_radius = 32
+}
+
 -- Player pheromone burst tunables. The arrival radius matches the
 -- attack_area radius used to command recruited biters (see
 -- script/creatures.lua command_unit_to_position) so any biter that engaged
@@ -276,8 +296,13 @@ shared.pheromone_vent =
   tech_increment = 2,
   -- Per-vent mode multiplier on the tech-adjusted base size.
   mode_factor    = { small = 0.5, default = 1.0, large = 2.0 },
-  -- Tile radius around a vent in which biters count as "arrived".
-  arrival_radius = 3
+  -- Tile radius around a vent in which biters count as "arrived". Must be
+  -- >= the radius the go_to_location command uses to mark biters as having
+  -- arrived at the vent (script/creatures.lua command_unit_to_entity uses
+  -- radius 5). Set to 6 so biters that stopped at the outer ring of their
+  -- walk command still register as arrived; otherwise gather_count never
+  -- crosses attack_group_size and the vent never dispatches.
+  arrival_radius = 6
 }
 
 -- Hive Supremacy: damage applied to non-hive entities standing on creep,
@@ -365,6 +390,18 @@ end
 -- True if the given tile name is the mod's creep tile.
 function shared.is_creep_tile(tile_name)
   return tile_name == shared.creep_tile
+end
+
+-- Read a runtime-global int setting with a default fallback. Used by the
+-- forbidden-zone tunables — players can flip them mid-save via Mod
+-- settings → Runtime and the next tick picks up the change.
+function shared.setting_int(name, default_value)
+  if not (settings and settings.global and settings.global[name]) then
+    return default_value
+  end
+  local v = settings.global[name].value
+  if type(v) ~= "number" then return default_value end
+  return v
 end
 
 return shared

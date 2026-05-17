@@ -30,6 +30,14 @@ local Telemetry = require("script.telemetry")
 
 local M = {}
 
+-- Diagnostic logger — flips on with hm-debug-telemetry. Used when chasing
+-- "vent never dispatches" reports: the gather + dispatch lines show
+-- exactly which vent is at what fill level and whether dispatch fires.
+local function log_vent(msg)
+  if not shared.feature_enabled("hm-debug-telemetry") then return end
+  log("[hm-vent] tick=" .. tostring(game.tick) .. " " .. msg)
+end
+
 -- ── Network resolution ──────────────────────────────────────────────────────
 
 -- Resolve the placer's current hive (if any). Returns nil if the placer is
@@ -157,10 +165,16 @@ end
 
 local function dispatch(record)
   local entity = record.entity
-  if not (entity and entity.valid) then return end
+  if not (entity and entity.valid) then
+    log_vent("dispatch_skip entity_invalid")
+    return
+  end
   local surface = entity.surface
   local hive_force = Force.get_hive()
-  if not hive_force then return end
+  if not hive_force then
+    log_vent("dispatch_skip no_hive_force")
+    return
+  end
 
   Telemetry.bump_op("find")
   local in_radius = surface.find_entities_filtered{
@@ -170,6 +184,8 @@ local function dispatch(record)
     type     = "unit"
   }
   if not in_radius or #in_radius == 0 then
+    log_vent(("dispatch_reset vent=%d no_units_in_radius=%d")
+             :format(entity.unit_number, shared.pheromone_vent.arrival_radius))
     record.gather_count = 0
     record.seen_units   = {}
     return
@@ -179,15 +195,23 @@ local function dispatch(record)
     position = entity.position,
     force    = hive_force
   }
-  if not group then return end
+  if not group then
+    log_vent("dispatch_skip create_unit_group_returned_nil")
+    return
+  end
 
+  local added = 0
   for _, unit in pairs(in_radius) do
     if unit.valid and unit.name ~= shared.entities.hive_worker then
       group.add_member(unit)
+      added = added + 1
     end
   end
   group.start_moving()
   Telemetry.bump_op("dispatch")
+  log_vent(("dispatch vent=%d added=%d pos=(%.1f,%.1f)")
+           :format(entity.unit_number, added,
+                   entity.position.x, entity.position.y))
 
   record.gather_count = 0
   record.seen_units   = {}
@@ -220,6 +244,9 @@ local function scan_one_vent(record)
   end
 
   local size = attack_group_size_for(record)
+  log_vent(("scan vent=%d gather=%d/%d radius=%d")
+           :format(entity.unit_number, record.gather_count or 0, size,
+                   shared.pheromone_vent.arrival_radius))
   if (record.gather_count or 0) >= size then
     dispatch(record)
   end

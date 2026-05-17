@@ -359,18 +359,11 @@ function M.on_built(event)
     -- no refund (player consumes their one starter item). OFF: legacy
     -- behaviour — destroy previous, live immediately, refund the cursor.
     if entity.name == shared.entities.hive then
-      if shared.feature_enabled("hm-anchor-binding") then
-        -- first_hive guidance is deferred to Anchor.tick's complete branch
-        -- (fires when the 30-second construction window closes), so the
-        -- message lands after the construction-started one finishes
-        -- telling the player to wait.
-        on_anchor_placed(entity, player_index)
-      else
-        -- Legacy path: hive is live at placement, fire guidance now.
-        on_legacy_hive_placed(entity, player_index)
-        Cost.refund_player_item(player_index, shared.items.hive)
-        Guidance.on_hive_built(entity, player_index)
-      end
+      -- Anchor binding is permanent. first_hive guidance is deferred to
+      -- Anchor.tick's complete branch (fires when the 30-second
+      -- construction window closes), so the message lands after the
+      -- construction-started one finishes telling the player to wait.
+      on_anchor_placed(entity, player_index)
       return
     end
 
@@ -385,12 +378,9 @@ function M.on_built(event)
       return
     end
 
-    -- Evolution-gated node count (startup setting hm-evolution-gate). When
-    -- on, refuse a hive_node placement if the network already has too many
-    -- nodes for the current evolution. When off, no check — the legacy
-    -- node-spam behaviour returns.
-    if entity.name == shared.entities.hive_node
-       and shared.feature_enabled("hm-evolution-gate") then
+    -- Evolution-gated node count is permanent: every hive_node placement
+    -- goes through the gate.
+    if entity.name == shared.entities.hive_node then
       if not pass_node_evolution_gate(entity, player_index) then return end
     end
 

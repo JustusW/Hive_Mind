@@ -82,11 +82,32 @@ local function command_unit_to_position(unit, position)
   }
 end
 
--- A pheromone burst (player-triggered) is "active" when state.active_pheromone
--- is set. It overrides every other recruitment destination on its surface.
--- See script/pheromone.lua.
-local function active_pheromone(s)
-  return s.active_pheromone
+-- Build a `bursts_by_network[network_key] = burst` map for the current
+-- tick. Bursts are per-player (state.active_pheromones[caster_player_index])
+-- and we resolve each caster's current network here. A burst whose caster
+-- has no surviving hive at this moment maps to no key — it stays "live"
+-- in storage and continues to tick toward timeout / arrival, but recruit
+-- destination resolution and disgorge silently skip it.
+local function resolve_bursts_by_network(s)
+  local result = {}
+  local bursts = s.active_pheromones
+  if not bursts then return result end
+  for caster_pi, burst in pairs(bursts) do
+    local bucket = s.hives_by_player[caster_pi]
+    if bucket then
+      for _, hive_data in pairs(bucket) do
+        local hive = hive_data.entity
+        if hive and hive.valid then
+          local network = Network.cached_for_member(hive)
+          if network and network.key then
+            result[network.key] = burst
+            break
+          end
+        end
+      end
+    end
+  end
+  return result
 end
 
 -- `cap` (optional) bounds total creatures released across all stacks.
@@ -174,10 +195,15 @@ end
 
 function M.tick_absorption()
   local s = State.get()
-  -- While a pheromone burst is live, pause absorption so disgorged units
-  -- aren't immediately re-eaten on their way out.
-  if active_pheromone(s) then return end
-  for _, hive in pairs(Hive.all()) do M.absorb_at_hive(hive) end
+  -- Per-network: skip absorption only for hives whose network has an
+  -- active burst (so disgorged units aren't re-eaten on their way out).
+  -- Other networks keep absorbing normally.
+  local bursts_by_network = resolve_bursts_by_network(s)
+  for _, hive in pairs(Hive.all()) do
+    local network = Network.cached_for_member(hive)
+    local paused = network and network.key and bursts_by_network[network.key] ~= nil
+    if not paused then M.absorb_at_hive(hive) end
+  end
   -- Hive nodes also absorb (0.9.0) — they have no chest of their own, so
   -- absorbed creatures route to the chest of the nearest hive.
   local ctx = M.recruit_setup_tick()
@@ -344,13 +370,19 @@ local function bucket_for_member(member, ctx)
 end
 
 -- Per-unit destination resolver. Priority:
---   1. Active player pheromone burst, if on the unit's surface.
+--   1. Active player pheromone burst whose caster's network matches the
+--      recruiter's network. Per-player + per-network scoped — a burst from
+--      player A does not divert biters being recruited in player B's
+--      network. See design.md "Player pheromone burst".
 --   2. Closest non-full pheromone vent on `network` to the unit.
 --   3. The recruiter's default `target` (the recruiter itself or a fallback).
 local function resolve_destination(unit, default_target, ctx, network)
-  if ctx.pheromone_burst and unit and unit.valid
-     and unit.surface and unit.surface.index == ctx.pheromone_burst.surface_index then
-    return {position = ctx.pheromone_burst.position}
+  if ctx.bursts_by_network and network and network.key then
+    local burst = ctx.bursts_by_network[network.key]
+    if burst and unit and unit.valid
+       and unit.surface and unit.surface.index == burst.surface_index then
+      return {position = burst.position}
+    end
   end
   local vent = Vent.closest_non_full_for_unit(unit, network)
   if vent then return {entity = vent} end
@@ -409,20 +441,22 @@ end
 -- regardless of which recruiter spotted them.
 
 -- Build a per-tick context shared across all members in this scan tick.
--- One pheromone-player resolution + one Hive.all() per tick, not per member.
+-- One bursts-by-network resolution + one Hive.all() per tick, not per
+-- member. bursts_by_network[network.key] = burst lets recruit destination
+-- resolution and disgorge scope per-network in O(1).
 function M.recruit_setup_tick()
   local enemy_force = Force.get_enemy()
   local hive_force  = Force.get_hive()
   if not (enemy_force and hive_force) then return nil end
   local s = State.get()
   return {
-    state           = s,
-    tick            = game.tick,
-    enemy_force     = enemy_force,
-    hive_force      = hive_force,
-    factor          = reach_factor(hive_force),
-    pheromone_burst = active_pheromone(s),
-    hives           = Hive.all()
+    state             = s,
+    tick              = game.tick,
+    enemy_force       = enemy_force,
+    hive_force        = hive_force,
+    factor            = reach_factor(hive_force),
+    bursts_by_network = resolve_bursts_by_network(s),
+    hives             = Hive.all()
   }
 end
 
@@ -436,26 +470,26 @@ function M.recruit_at_member(entity, kind, ctx)
   local bucket, network = bucket_for_member(entity, ctx)
 
   if kind == "hive" then
-    -- Disgorge runs exactly once per burst, on the first hive that passes
-    -- through this branch after the burst is created. Re-disgorging on
-    -- every recruitment scan tick was the cause of unit-spawn floods that
-    -- locked the game up — chests dump ALL stored creatures via repeated
-    -- find_non_colliding_position calls, which is fine once but ruinous
-    -- every second.
-    if ctx.pheromone_burst
+    -- Per-network disgorge. Each burst's disgorge runs exactly once across
+    -- the CASTER'S network's hives — NOT every hive on the surface. This
+    -- is the MP fix: a burst by player A no longer dumps player B's
+    -- storage chest into the world. The disgorged_flag on the burst gates
+    -- re-entry across recruit ticks.
+    local burst = (ctx.bursts_by_network and network and network.key)
+                  and ctx.bursts_by_network[network.key]
+                  or nil
+    if burst
        and entity.surface
-       and entity.surface.index == ctx.pheromone_burst.surface_index
-       and Pheromone.consume_disgorge_flag(ctx.pheromone_burst) then
-      -- Cap the disgorge so a stocked-up chest doesn't lock the game on
-      -- find_non_colliding_position. target_size × factor is enough to
-      -- fill the burst with margin; rest stays in storage.
-      local target  = ctx.pheromone_burst.target_size or 1
+       and entity.surface.index == burst.surface_index
+       and Pheromone.consume_disgorge_flag(burst) then
+      local target  = burst.target_size or 1
       local factor  = (shared.pheromone_burst and shared.pheromone_burst.disgorge_cap_factor) or 3
       local cap     = math.max(1, math.floor(target * factor + 0.5))
-      for _, hive in pairs(ctx.hives) do
+      -- Scope to the network's own hives, not Hive.all() on the surface.
+      for _, hive in pairs(network.hives or {}) do
         if hive and hive.valid and hive.surface
-           and hive.surface.index == ctx.pheromone_burst.surface_index then
-          disgorge_hive_units(hive, ctx.pheromone_burst.position, ctx.hive_force, cap)
+           and hive.surface.index == burst.surface_index then
+          disgorge_hive_units(hive, burst.position, ctx.hive_force, cap)
         end
       end
     end

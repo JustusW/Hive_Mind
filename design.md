@@ -93,7 +93,7 @@ The hive worker is a `unit` (real Space Age small wriggler when available, base-
 
 ## Anchor placement
 
-All anchor-binding behavior in this section is gated on the `hm-anchor-binding` startup boolean (default `false`). Read at runtime via `shared.feature_enabled("hm-anchor-binding")` in the few places that branch on it (Force.configure's always-enabled list, Build.on_built's hive branch, Director.join's grant call, Death.on_removed's re-grant). When the setting is **off** the legacy code path runs: hm-hive is in always_enabled_recipes, placement runs the original on_hive_placed (immediate setup, recipes unlock, item refunded, previous hive destroyed via Death.destroy_previous_player_hives). When **on**:
+Anchor binding is permanent — the `hm-anchor-binding` startup boolean has been removed in this version. All the code paths that used to branch on `shared.feature_enabled("hm-anchor-binding")` (Force.configure's always-enabled list, Build.on_built's hive branch, Director.join's grant call, Death.on_removed's re-grant) now run unconditionally. The legacy `on_legacy_hive_placed` path is gone. The save migration in `on_configuration_changed` strips any in-flight legacy `hm-hive` items and (for saves with multiple hives per player from the legacy path) grandfathers them — they all stay, the player just can't craft more. The `hm-hive` recipe is removed from the always-enabled set entirely.
 
 - The `hm-hive` recipe is removed from the always-enabled set and is not unlockable. Players can never craft a hive item. The only way to obtain one is via `Anchor.ensure_hive_available(player)`, called from `Director.join` and from the network-collapse pass. The function is idempotent: it inserts a single `hm-hive` item into the player's main inventory only if they currently have **no** hive item, **no** hive entity (anchor or promoted), and **no** pending construction. Re-joins, double-calls, or transient states can't produce a duplicate item.
 - The hive force is endless. When all of a player's hives die (network collapse), `Anchor.ensure_hive_available(player)` is called from the collapse handler so the player gets a fresh hive item and can re-anchor. Losing the network still costs them everything else (chest contents, creep, position) — only the right to play continues.
@@ -126,7 +126,7 @@ All anchor-binding behavior in this section is gated on the `hm-anchor-binding` 
 
 ## Evolution-gated node count
 
-Gated on the `hm-evolution-gate` startup boolean (default `false`). The check lives in `Build.on_built`'s hive_node branch and is wrapped in `if shared.feature_enabled("hm-evolution-gate") then ... end`. When off, node placement runs without the evolution check.
+Evolution gating is permanent — the `hm-evolution-gate` startup boolean has been removed. `Build.on_built`'s hive_node branch always runs `pass_node_evolution_gate`. The Promote-Node handler also always runs the check.
 
 - New tunable `shared.network.evolution_step` (default `0.05`). The Nth node-equivalent placement in a network requires `enemy_force.evolution_factor >= (N - 1) * evolution_step`.
 - The count is **only** the number of `hm-hive-node` entities in the network. Hives (anchor and promoted) do not count. Promoting a node converts that node into a hive, removing one from the count.
@@ -165,18 +165,18 @@ Priority when picking the destination of a recruited biter:
 
 ## Player pheromone burst
 
-- Singleton state: `state.active_pheromone = { surface_index, position = {x,y}, target_size, gather_count, seen_units = {}, started_tick }` or `nil`. At most one instance is ever live.
-- Trigger: the player crafts the `hm-pheromones-on` recipe. The recipe still produces an `hm-pheromones` item; on `on_player_crafted_item` (or the equivalent inventory-changed handler when the item appears) the script (a) clears any previous `state.active_pheromone`, then (b) writes a new instance with `surface_index = player.surface.index`, `position = player.position`, `target_size = pheromone_vent.base_size + tech_increment × completed_levels` (i.e. default-mode vent size, scaled by Attack Group Size tech), `gather_count = 0`, `seen_units = {}`, `started_tick = game.tick`. The crafted `hm-pheromones` item is consumed in the same tick — it has no in-world function beyond being the recipe's result.
-- Re-crafting while an instance is live and `gather_count < target_size` simply overwrites the singleton with a fresh instance at the new position. Already-recruited biters still hold their previous attack_area command targeting the old position; on the next recruitment tick they get re-targeted to the new burst's position via the destination-resolution rule.
-- Re-crafting after an instance has dispatched (gather_count reached target_size, see below) is unrelated to the dispersed group: that group is a real engine attack group and is not tracked further. The new craft starts a clean gather.
-- Destination integration: when `state.active_pheromone` is set and the recruiter is on its surface, recruitment uses `command_unit_to_position(unit, active_pheromone.position)` (attack_area, radius 16, distraction.none) — the same call already used today for pheromone players. This naturally keeps biters engaging engineer stuff in the immediate area.
-- Disgorge: when a burst is created, the recruitment scan triggers a one-shot disgorge across the surface (gated by `Pheromone.consume_disgorge_flag`). `disgorge_hive_units` releases stored creatures from the network's primary chest as live units commanded to the burst position, **bounded by `shared.pheromone_burst.disgorge_cap_factor`** (default `3`, applied as `cap = target_size × disgorge_cap_factor`) so a chest with thousands of stored creatures doesn't lock the game with an unbounded `find_non_colliding_position` loop. Excess creatures stay in storage for the next burst. Pollution stays in storage regardless.
-- Arrival counting: on the same cadence as the vent arrival scan (unified scan), if `state.active_pheromone` is set the script does one `find_entities_filtered{ position, radius = pheromone_burst.arrival_radius, force = hive_force, type = "unit" }` at the burst position. The burst uses a separate, wider radius (`pheromone_burst.arrival_radius`, default 16 tiles) rather than `pheromone_vent.arrival_radius` (default 3 tiles) because the burst commands biters via `attack_area` with radius 16 — a 3-tile arrival check would never converge, since attack_area lets engaged units roam anywhere within that 16-tile area without ever stepping into the inner 3-tile ring. The radius is chosen to equal the attack_area radius so any biter that engaged the burst counts as "arrived". New unit_numbers are added to `seen_units` and `gather_count` is incremented. When `gather_count >= target_size`:
-  - `group = surface.create_unit_group{ position = burst.position, force = hive_force }`.
-  - For each in-radius hive-force unit (re-scanned at dispatch time, excluding `hm-hive-worker`): `group:add_member(unit)`.
-  - `group:start_moving()` — engine takes over; the burst entry is cleared.
-- Persistence: `state.active_pheromone` lives in `storage`, so save/load preserves an in-progress gather. The `surface_index` is stored (not the LuaSurface) so it's reload-stable.
-- Hard timeout: `shared.pheromone_burst.timeout_ticks` (default `30 × 60` = 30 seconds). `Pheromone.tick` checks `game.tick - burst.started_tick > timeout_ticks` on every tick and clears the burst without dispatch if the limit is hit. Without this, a burst placed in a spot with no biters in attack range would permanently divert the network's recruitment stream — every new recruit would be routed to a position no biter can reach, with no path to clear short of re-crafting `Release Pheromones`. The 30-second cap matches the player-visible duration of the warning chat message; in practice a productive burst reaches `target_size` well inside the window.
+Bursts are **per-player and network-scoped**. Each player on the hive force can have at most one live burst, keyed by their `player_index`. A burst only diverts recruitment / disgorge in the caster's own network — other players' networks are untouched.
+
+- State: `state.active_pheromones[player_index] = { caster_player_index, surface_index, position = {x,y}, target_size, gather_count, seen_units = {}, started_tick, disgorged }` or absent. Replaces the earlier singleton `state.active_pheromone` (a 0.10.x bug surfaced in MP — one caster's burst affected every player's recruitment and triggered every hive on the surface to disgorge).
+- Trigger: the player crafts the `hm-pheromones-on` recipe. The recipe still produces an `hm-pheromones` item; on `on_player_crafted_item` the script (a) clears the player's prior entry in `state.active_pheromones`, then (b) writes a new entry with `caster_player_index = event.player_index`, `surface_index = player.surface.index`, `position = player.position`, `target_size = pheromone_vent.base_size + tech_increment × completed_levels`, `gather_count = 0`, `seen_units = {}`, `started_tick = game.tick`, `disgorged = false`. The crafted item is consumed in the same tick — it has no in-world function.
+- Re-crafting while the same caster's burst is live and gathering simply overwrites their entry. Other players' bursts are unaffected. Re-crafting after dispatch is unrelated to the dispersed group; the new craft starts a clean gather.
+- Caster-network resolution: each recruit/setup tick the script walks the active bursts and resolves the network that each burst's `caster_player_index` currently belongs to (via `state.hives_by_player[caster] → first hive → Network.cached_for_member(hive).key`). This map (`bursts_by_network_key[network.key] = burst`) is rebuilt every setup tick — if the caster's hive shifts (legacy re-place, promotion, network split) the burst's target network keeps up. Bursts whose caster has no surviving hive at that moment are inert for recruitment but still tick toward timeout.
+- Destination integration: `resolve_destination` in `script/creatures.lua` consults `ctx.bursts_by_network[network.key]` (the network of the recruiter). If a burst is associated with the recruiter's network, the unit is commanded to that burst's position via `attack_area` (radius 16). Other players' bursts in unrelated networks are not seen by this lookup, so a burst from player A never diverts biters being recruited in player B's network.
+- Disgorge: when a recruit tick hits a hive whose network has an associated burst (in `ctx.bursts_by_network`), and that burst's `disgorged` flag is still false, the disgorge runs across `network.hives` only — NOT every hive on the surface. Each hive in that network disgorges up to `target_size × shared.pheromone_burst.disgorge_cap_factor` creatures from the network's primary chest, then sets `burst.disgorged = true`. Other networks' chests are untouched.
+- Arrival counting: `Pheromone.tick` walks `state.active_pheromones`. For each live burst it does one `find_entities_filtered{ position, radius = shared.pheromone_burst.arrival_radius, force = hive_force, type = "unit" }` at the burst's own position. The burst uses the wider `pheromone_burst.arrival_radius` (default 16 tiles) rather than `pheromone_vent.arrival_radius` (3 tiles) because the burst commands biters via `attack_area` with radius 16 — a 3-tile arrival check would never converge. New `unit_number`s join `seen_units`; `gather_count` increments. When `gather_count >= target_size`: the script creates a hive-force unit group at the burst position, adds every in-radius hive-force unit (excluding `hm-hive-worker`), calls `group.start_moving()`, and clears that single entry from `state.active_pheromones`. Other players' bursts continue independently.
+- Persistence: `state.active_pheromones` lives in `storage`, so save/load preserves in-progress gathers. `surface_index` is stored (not the LuaSurface).
+- Hard timeout: each burst tracks its own `started_tick`. `Pheromone.tick` clears any burst whose `game.tick − started_tick > shared.pheromone_burst.timeout_ticks` (default 30 × 60 = 30 seconds) without dispatch. The 30-second cap matches the player-visible duration of the warning chat message; in practice a productive burst reaches `target_size` well inside the window.
+- Migration from singleton: `on_configuration_changed` calls `Pheromone.reset`, which clears `state.active_pheromone` (legacy singleton) if present and initialises `state.active_pheromones = {}` via the state backfill. In-flight singleton bursts at the moment of upgrade are dropped — a one-time loss that beats trying to attribute the orphan burst to a specific player.
 
 ## Pheromone vent
 
@@ -240,6 +240,48 @@ The mod must not interfere with non-joined players (engineers on the vanilla `pl
 
 - **Tech visibility**: every `hm-*` technology prototype is shipped with `enabled = false` so the tech defaults to invisible on every force. `Force.configure`'s tech-enable pass re-enables `hm-*` techs only on the hive force, which is also the only force whose Force.configure ever runs. Engineers therefore never see the hive tech tree mixed into their own.
 - **Ghost / direct-build pipeline**: `Build.on_built` returns early when the placed entity (or ghost) is not on the hive force. The pollution-charge, worker-dispatch, obstruction, and proxy-swap branches are all hive-force-only by precondition. Engineer placements (their own vanilla builds, including vanilla ghosts handed off to vanilla construction bots) flow through the engine without the mod touching them. The script-raised path inside `on_built` is exempt from this filter only because worker materialisations always produce hive-force entities by construction; the filter at the top of `on_built` is the same check either way.
+
+## Forbidden zone
+
+`script/forbidden_zone.lua` enforces the rule that the hive director cannot fly into chunks within `chunk_radius` of player-force entities unless a hive-force unit is already in scout range.
+
+- **State**: `state.forbidden_zone.last_safe[player_index] = { surface_index, x, y }` — the last position the player was at when the zone check passed. Used as the rollback target on violation.
+- **Tick cadence**: `intervals.forbidden_zone` (default `30` ticks ≈ 0.5 s). Each tick walks `state.joined_players` and runs the check per joined player.
+- **Per-player check**:
+  - Skip if the player isn't on the hive force (rejected players or never-joined are exempt; the check only runs for hive directors).
+  - Read `player.position` and `player.surface`.
+  - Build a chunk-aligned bounding box around the player extending `chunk_radius` chunks in each direction.
+  - `find_entities_filtered{ area = box, force = "player" }` — count any non-vehicle entity. Vehicles (`type = "car"` / `"spider-vehicle"` / `"locomotive"` / `"cargo-wagon"` / `"fluid-wagon"` / `"artillery-wagon"`) are filtered out at the script side (they're "fair game" per the requirements). One scan per player per cadence — engine-side spatial filter, cheap.
+  - If no player-force buildings in the box → permitted. Update `last_safe`.
+  - If player-force buildings found, scan for hive-force entities within `scout_radius` of the player: `find_entities_filtered{ position = player.position, radius = scout_radius, force = hive_force }`. ANY hive-force entity counts — hive, node, lab, worker, biter, spitter spawner, worm turret. The intent of the rule is "you need a foothold in this area"; a hive IS a foothold. Without this broadening, a director who chose to plant their anchor inside the engineer's base during pre-hive scouting would get teleport-spammed every tick after construction completes (the hive itself is `type = "unit-spawner"`, no biters are around yet, so a `type = "unit"`-filtered scout check returns false). If any hive-force entity is in range → permitted. Update `last_safe`.
+  - Otherwise → **violation**: teleport to the position of the nearest hive on the same surface, or `last_safe` if no hive entry exists. Print `{"message.hm-forbidden-zone"}` to the player.
+- **Pre-hive exemption**: directors with no live hive AND no pending anchor construction are skipped by the tick entirely. They may scout anywhere — including across player territory — to pick a placement spot. The restriction activates the moment the player has a live hive or starts construction. The previous "everyone is restricted, even pre-hive" interpretation was wrong; the pre-hive director's loadout already contains only the Hive item so the inventory shape enforces "place a hive, do nothing else" without needing a movement gate on top.
+- **Tunables** (runtime-global so they can be experimented with mid-save):
+  - `forbidden_zone.chunk_radius` (default `2`, range 0–10).
+  - `forbidden_zone.scout_radius` (default `32`, range 8–256 tiles).
+- **Save compatibility**: `state.forbidden_zone` is initialised lazily by `State.get`'s backfill chain. Saves predating the feature load without issue; the table is created empty and populated on first tick.
+
+## Pheromone unlock
+
+The `hm-pheromones-on` recipe is locked at game start. It becomes craftable when the surface's enemy evolution crosses the first node-gate threshold (`shared.network.evolution_step`, default `0.05`).
+
+- **State**: `state.pheromones_unlocked = false | true`. Persisted via `State.get`'s backfill.
+- **Force enable list**: `Force.build_always_enabled` includes `hm-pheromones-on` only when `state.pheromones_unlocked` is true. On `Force.configure`, the recipe ends up enabled iff the unlock flag is set.
+- **Check cadence**: `Pheromone.check_unlock` runs on the labels cadence (every `intervals.labels` ticks, default 30). The check is cheap: read evolution via `enemy_force:get_evolution_factor(surface)` for each surface where the hive force has any hives, take the max, compare against `evolution_step`. Once crossed, set the flag, call `Force.configure` to enable the recipe, broadcast `{"message.hm-pheromones-awaken"}` to every joined player.
+- **One-shot message**: only the threshold-crossing tick prints the message. Saves loaded already past the threshold flip the unlock flag silently on the first check tick (no migrated-save spam).
+- **Tunable**: `shared.pheromones.unlock_evolution` (default tracks `shared.network.evolution_step`).
+
+## Save compatibility policy
+
+From this release onward, every state-shape change must ship with a `State.get` backfill entry AND, when relevant, a one-shot `on_configuration_changed` migration. Older pre-policy saves (0.10.2 and below) may need one-time conversions but must not crash or leave state half-baked. Migrations land in `script/main.lua`'s `on_configuration_changed` block; the convention is one short comment per migration noting which version introduced it.
+
+Current one-shot migrations executed on `on_configuration_changed`:
+
+- **Storage invariant** (0.9.24): consolidate per-hive chests into per-network primaries.
+- **Debug vent recipe** (0.10.1): disable on non-hive forces; strip leftover items from engineer inventories.
+- **Pheromone v2** (0.10.0+): strip stranded `hm-pheromones` items in joined players' inventories (gated on `state.pheromone_v2_migrated`).
+- **Legacy singleton burst** (0.10.x): clear any `state.active_pheromone` from before the per-player rewrite.
+- **Mandatory anchor / evolution gates** (this version): nothing to migrate code-side — the prototype-disabled recipe + Force.configure pass already strip the legacy hm-hive recipe from saves where it was always-enabled. Legacy multi-hive networks stay (grandfathered).
 
 ## Recipes
 
@@ -456,7 +498,7 @@ Five log lines, all gated on the `hm-debug-telemetry` **runtime-global** setting
 | `pheromone_vent.base_size` | 5 | base attack-group size |
 | `pheromone_vent.tech_increment` | 2 | per level |
 | `pheromone_vent.mode_factor` | `{small=0.5, default=1.0, large=2.0}` | |
-| `pheromone_vent.arrival_radius` | 3 | tiles |
+| `pheromone_vent.arrival_radius` | 6 | tiles — must be >= the `go_to_location` radius used by `command_unit_to_entity` (5) so biters that idle at the outer ring of their walk command still count as arrived; a smaller value never crosses `attack_group_size` and the vent never dispatches |
 
 ## Player guidance
 
@@ -466,9 +508,7 @@ Five log lines, all gated on the `hm-debug-telemetry` **runtime-global** setting
 - `Guidance.fire(key)` is the single emit primitive: returns early if `seen[key]` is set, otherwise sets it and prints the matching `message.hm-guidance-<key>` localised string to every player in `state.joined_players`. Idempotent under repeated invocation.
 - Entry points (call sites in parens):
   - `Guidance.on_join(player)` — fires `join`. Called from `Director.join` at the end of the join flow.
-  - `Guidance.on_hive_built(entity, player_index)` — fires `first_hive`. Call site branches by `hm-anchor-binding`:
-    - **Anchor binding off**: called from `Build.on_built` immediately after `on_legacy_hive_placed`, since the hive is live at the moment of placement.
-    - **Anchor binding on**: called from `Anchor.tick`'s `complete` branch, so the message fires when construction completes and the hive actually starts recruiting. Firing on placement would arrive before the construction-started message has finished telling the player to wait.
+  - `Guidance.on_hive_built(entity, player_index)` — fires `first_hive`. Called from `Anchor.tick`'s `complete` branch when construction completes and the hive actually starts recruiting. Firing on placement would arrive before the construction-started message has finished telling the player to wait. (Anchor binding is permanent, so the legacy "fire immediately on placement" path is gone.)
   - `Guidance.on_creep_first_tile(entity)` — fires `first_creep`. Called from `Creep.tick` when the same branch that auto-researches `hm-hive-labs` first fires (the existing "any tile was placed this call" gate is the cheapest hook).
   - `Guidance.on_lab_built(entity, player_index)` — fires `first_lab`. Called from `Build.on_built` after `Hive.track_lab`.
   - `Guidance.on_research_finished(event)` — fires `first_research` if `event.research.name` starts with `hm-` and the research belongs to the hive force. Wired via `script.on_event(defines.events.on_research_finished, ...)` in `main.lua`.

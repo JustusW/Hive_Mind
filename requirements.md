@@ -16,8 +16,8 @@ You play a hive mind, not an engineer. You direct biters instead of crafting cir
 ## Rules
 
 - Joining the hive is permanent for the session. Rejecting is also permanent — buttons never return.
-- **Hive Anchor Binding** (startup setting, default **off**) — when enabled the hive is anchored: every player gets one Hive item on join, places it once, and that hive cannot be mined after construction. There is no recipe to craft another. Additional hives only exist via the Promote Node action (see "Promotion"). When the setting is **off** the legacy behavior applies: the Hive recipe is freely available, placing a new hive destroys the previous one, and the player can re-place the hive at will.
-- A destroyed Hive releases all its stored creatures back into the world as living units. With Anchor Binding on, if all your hives are destroyed the network collapses but you receive a fresh Hive item — the hive force is endless (see "Anchor placement"). With Anchor Binding off, the player just crafts another from the recipe.
+- **Anchor Binding** is the only model. Each player gets exactly one Hive item on join, places it once, and the hive cannot be mined after construction. There is no recipe to craft another. Additional hives only exist via the Promote Node action (see "Promotion"). (The previous "legacy mode" toggle is gone — anchor binding was promoted to a permanent design rule in this version because the rest of the balance assumes it.)
+- A destroyed Hive releases all its stored creatures back into the world as living units. If all your hives are destroyed the network collapses and you receive a fresh Hive item — the hive force is endless (see "Anchor placement").
 - All hive creatures, recruited biters, and vanilla biters are friendly to each other.
 - The director can place hive buildings, place ghosts of any buildable hive item, and craft pheromones. Nothing else.
 - Placements on top of trees, rocks, or cliffs are refused — the hive does not deconstruct terrain.
@@ -25,9 +25,9 @@ You play a hive mind, not an engineer. You direct biters instead of crafting cir
 
 ## Anchor placement
 
-This section describes behavior when the **Hive Anchor Binding** startup setting is enabled. When the setting is off the section does not apply: the Hive recipe is always available, placement is instant, the hive is freely minable, and re-placing destroys the previous hive (legacy 0.9.16 behavior).
+Anchor binding is permanent — this section always applies.
 
-- On join you receive a single Hive item. Scout the map (you're on the god controller — fly anywhere, no time pressure) and pick your spot carefully.
+- On join you receive a single Hive item. Scout the map outside human territory (you're on the god controller — fly anywhere the **Forbidden zone** rules don't block you, no time pressure) and pick your spot carefully.
 - Placing the Hive starts a **30-second construction**. A chat message warns you: "Hive construction started. It is extremely hard to move and will permanently bind your hive to this position." During those 30 seconds you may mine the in-progress hive to refund the Hive item and pick a different spot — this is the one escape hatch, and it closes the moment construction completes. The warning + the 30-second window exist together: enough time to read the message, look at the placement, and decide whether to back out before the position is locked.
 - Once the 30 seconds elapse the hive becomes live: recruitment starts, creep starts spreading, the storage chest activates, and the hive can no longer be mined. The placement is permanent.
 - The network only collapses when **every** hive in it is destroyed. Losing one hive (anchor or promoted) while another survives keeps the network alive: the dead hive's storage merges into the surviving hives' shared pool, the network continues operating from whoever remains. Storage is shared across every hive in the network — there is one effective resource pool, not one per hive.
@@ -56,11 +56,13 @@ These rules describe **recipe** placement (where the recipe shows in the craftin
 ## Pheromones
 
 - One recipe: **Release Pheromones**. Crafting it triggers a single-shot pheromone burst at the player's position at craft completion. No item to carry around, no withdraw recipe — the burst is bounded.
-- The burst behaves like a temporary, building-less Pheromone Vent. The network's incoming biter stream (recruited and disgorged) is diverted to that position. Biters arriving at the spot attack engineer-aligned stuff there (vehicles, structures within the immediate area).
+- **Pheromones are locked at game start.** The recipe is not craftable until the surface's enemy evolution crosses the first node-gate threshold (default 0.05). At that moment the hive's hunting instinct "wakes" — a chat message announces the unlock and the recipe becomes craftable from then on. The threshold matches the evolution required for the network's second hive node so the hunting instinct arrives in step with the first non-trivial expansion gate.
+- **Per-player, network-scoped.** Each player on the hive force can have at most one live burst. A player's burst only diverts the recruitment / disgorge of their own network — other players' networks are untouched. Disgorge releases only creatures stored in the caster's network; other networks' chests are never drained by another player's burst.
+- The burst behaves like a temporary, building-less Pheromone Vent. The caster's network's incoming biter stream (recruited and disgorged) is diverted to the burst position. Biters arriving at the spot attack engineer-aligned stuff there (vehicles, structures within the immediate area).
 - The disgorge releases enough stored creatures to feed the burst — a small multiple of X — not the whole stockpile. Triggering pheromones on a network with thousands of stored creatures does not dump them all in one freeze; the rest stay in storage for future bursts.
 - Once **X biters** have arrived (X = the same `attack_group_size` a default-mode Pheromone Vent uses, scaled by Attack Group Size tech), they form an autonomous attack group and disperse — the engine routes them onward toward player infrastructure.
-- Only one active pheromone burst exists at a time. Crafting **Release Pheromones** again before X have arrived **cancels** the previous gather (no group is dispatched). Crafting it after the group has already dispatched is fine — the new gather starts; the dispersed group runs its course independently.
-- A 30-second safety timeout clears a burst that never reaches X — so a burst placed somewhere with no biters in attack range eventually releases recruitment back to normal instead of permanently diverting it.
+- Re-crafting **Release Pheromones** while the same caster's burst is gathering cancels their previous gather (no group is dispatched). Re-crafting after the caster's group has dispatched is fine — the new gather starts; the dispersed group runs its course independently. Other players' bursts are not affected by either case.
+- A 30-second safety timeout clears each burst independently when it never reaches X — so a burst placed somewhere with no biters in attack range eventually releases the caster's recruitment back to normal instead of permanently diverting it.
 
 ## Pheromone Vent
 
@@ -92,7 +94,7 @@ These rules describe **recipe** placement (where the recipe shows in the craftin
 - Connected hives and nodes share one resource pool.
 - Loading a save must preserve or recover hive/node connections; existing hives and nodes in the world remain connected to the construction, recruitment, and storage network.
 - **Node placement exception**: a Hive Node can be placed as long as it would connect to the network — i.e., the new node's own 50×50 box would overlap an existing hive or node — even if the placement position itself sits just outside the current network's build zone. All other buildings still require the placement position to be inside the network's build zone. Pheromone Vents are exempt — they are buildable anywhere.
-- **Evolution-gated node count** (startup setting **Hive Evolution Gate**, default **off**): when enabled, each network's Nth node placement requires the surface's enemy evolution factor to be at or above a threshold. The first node is free; each subsequent node demands more evolution. The engineer's pollution and nest kills drive evolution, so node growth self-paces against engineer progress — you can't node-spam at minute zero, and a runaway engineer unlocks a runaway hive. **Hives do not count toward the node limit** — only Hive Node entities do. A promoted hive removes a node from the count and adds an unlimited hive in its place; you can keep growing nodes around it.
+- **Evolution-gated node count** is permanent. Each network's Nth node placement requires the surface's enemy evolution factor to be at or above a threshold. The first node is free; each subsequent node demands more evolution. The engineer's pollution and nest kills drive evolution, so node growth self-paces against engineer progress — you can't node-spam at minute zero, and a runaway engineer unlocks a runaway hive. **Hives do not count toward the node limit** — only Hive Node entities do. A promoted hive removes a node from the count and adds an unlimited hive in its place; you can keep growing nodes around it.
 - A single purple **creep** tile fills the same box outward in Chebyshev rings. Biters move faster on creep. The outermost ~2 rings are progressively patchy, and a single sparse ring extends just past the box, so the silhouette has a slightly irregular, organic edge instead of a perfect square. The fuzzed pattern is stable across save/load.
 
 ## Recruitment
@@ -109,6 +111,16 @@ These rules describe **recipe** placement (where the recipe shows in the craftin
 - Existing per-hive death rule still applies: storage chests release stored creatures as live units before destruction.
 - Player-placed biter/spitter spawners and worm turrets are **not** destroyed. They live on the enemy force after the build-time swap and stay where they were. The hive can re-claim them by building a new hive within recruitment range — same as any wild nest.
 - **Creep recedes.** When a hive or hive node is destroyed, the creep it placed reverts to the underlying terrain unless another surviving hive or node's range still covers it. With Hive Supremacy active, this means the engineer's structures stop being damaged the moment a source dies; without Supremacy the visual effect is the same. Creep covered by multiple sources stays until the last covering source dies.
+
+## Forbidden zone
+
+The hive director can fly anywhere the world isn't already claimed by humans. To stop the director from using god-mode flight as free reconnaissance over the engineer's base, the hive force is **physically blocked** from entering any chunk within `chunk_radius` chunks of a player-force entity — unless a hive-force unit is already in scout range of the director.
+
+- **Buildings count broadly.** Any player-force entity that is *not* a vehicle is treated as base infrastructure — walls, turrets, assemblers, pipes, belts, the lot. (A single pipe is fragile; if a player drops one in the wilderness as bait it won't live long, and the hive needs no special handling for that case.) Vehicles (cars, tanks, spider-vehicles, etc.) are explicitly NOT triggers — they're fair game for the director to investigate.
+- **Hive-presence exception.** If any hive-force entity (biter, hive worker, hive, hive node, lab, worm, spawner — any presence the hive owns) is within `scout_radius` tiles of the director when they enter a forbidden chunk, the zone opens. The intent is "you have a foothold in this area"; a hive counts as much as a biter does. A director who plants their anchor inside the engineer's base during pre-hive scouting is therefore not trapped the moment construction completes — their own hive is the foothold.
+- **Pre-hive exemption.** A hive director who has no hives (and no in-progress anchor construction) is exempt from the forbidden-zone check entirely. They have only the Hive item in their loadout, so the only action they can take is placing a hive — but they may fly freely anywhere on the map, including over player territory, to pick a spot. The restriction kicks in the moment they have a live hive (or an anchor in construction).
+- **Violation response.** Crossing into a forbidden chunk teleports the director back toward the nearest hive on their surface, or — if they have no hive yet — back toward the last permitted position. A chat message explains what happened: *"The hive recoils. Send a creature ahead to scout."*
+- **Tunables are runtime-adjustable.** `chunk_radius` (default 2) and `scout_radius` (default 32 tiles, ~1 chunk) live in runtime-global Mod settings so players can experiment with the boundary mid-game.
 
 ## Hive Supremacy
 
@@ -149,7 +161,7 @@ The mod ships just-in-time onboarding signals at first-time milestones and a re-
   - First creep tile spread — confirms Hive Labs are now unlocked.
   - First Hive Lab placed.
   - First hive research finished.
-- **`/hm-help` console command.** Prints a structured summary of the core mechanics: join → place hive → watch pollution → place nodes → build labs → research → expand. Re-readable on demand. Works in single-player and multiplayer. The summary branches by startup settings — the anchor-binding explanation is included only when **Hive Anchor Binding** is on, and the evolution-gate explanation only when **Hive Evolution Gate** is on. Mechanics the world is not using are omitted so the player isn't reading rules that don't apply.
+- **`/hm-help` console command.** Prints a structured summary of the core mechanics: join → place hive → watch pollution → place nodes → build labs → research → expand. Re-readable on demand. Works in single-player and multiplayer.
 - Tooltips on items, entities, and techs lean toward "what does the player do with this" rather than pure description.
 - Voice is the hive's, not a tutorial system's: messages read as observations from the hive about itself, never as imperative tutorial prompts.
 
@@ -159,11 +171,14 @@ The mod ships just-in-time onboarding signals at first-time milestones and a re-
 
 ## Non-goals
 
-- No old-save compatibility.
 - No converting vanilla nests.
 - No replacing vanilla spawners.
 - No population cap.
 - No leaving the hive.
+
+## Save compatibility
+
+From this version onward, saves made on any released version must load without problems on later versions. Migration paths in `on_configuration_changed` are mandatory whenever a state shape, prototype default, or balance number changes. Older pre-policy saves (0.10.2 and below) may need one-shot conversions on first load but must not leave the runtime in a broken state.
 
 ---
 

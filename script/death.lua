@@ -276,10 +276,11 @@ function M.on_removed(event)
     -- Anchor.cancel also restores the owner's permission group from the
     -- transient "unlocked" group back to the default mining-blocked group.
     Anchor.cancel(entity.unit_number)
-    if shared.feature_enabled("hm-anchor-binding") then
-      for player_index in pairs(State.get().joined_players) do
-        Anchor.ensure_hive_available(game.get_player(player_index))
-      end
+    -- Anchor binding is permanent: every joined player whose only hive
+    -- just collapsed gets a fresh Hive item. ensure_hive_available is
+    -- idempotent — players who still have a hive get nothing.
+    for player_index in pairs(State.get().joined_players) do
+      Anchor.ensure_hive_available(game.get_player(player_index))
     end
     -- Recede creep no longer covered by a surviving source. After the
     -- untrack / collapse passes above, Hive.all() and state.hive_nodes

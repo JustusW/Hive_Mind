@@ -89,29 +89,26 @@ end
 
 -- ── /hm-help ─────────────────────────────────────────────────────────────────
 
--- Help lines, in print order. Each entry has a `key` (locale message name)
--- and an optional `setting` (startup setting that must be enabled for the
--- line to print). The conditional entries keep the summary about the rules
--- the current save is actually running — including the anchor explanation
--- when anchor binding is off would mislead the player about how their hive
--- behaves.
+-- Help lines, in print order. Anchor binding and evolution gate are
+-- permanent in this version, so their explanations are always shown —
+-- the previous conditional-by-setting logic was removed alongside the
+-- startup booleans.
 local HELP_LINES =
 {
-  { key = "hm-help-header"      },
-  { key = "hm-help-flow"        },
-  { key = "hm-help-pollution"   },
-  { key = "hm-help-pheromones"  },
-  { key = "hm-help-vents"       },
-  { key = "hm-help-promote"     },
-  { key = "hm-help-anchor",     setting = "hm-anchor-binding" },
-  { key = "hm-help-evolution",  setting = "hm-evolution-gate" },
-  { key = "hm-help-supremacy"   }
+  "hm-help-header",
+  "hm-help-flow",
+  "hm-help-pollution",
+  "hm-help-pheromones",
+  "hm-help-vents",
+  "hm-help-promote",
+  "hm-help-anchor",
+  "hm-help-evolution",
+  "hm-help-supremacy"
 }
 
 -- Console command body. Prints the help summary to the invoking player
 -- (single-player or MP) or to stdout if invoked from a server console with
--- no associated player. Lines marked with a `setting` field are skipped
--- when that setting is disabled.
+-- no associated player.
 function M.command_hm_help(event)
   local player = event and event.player_index and game.get_player(event.player_index) or nil
   local function reply(line)
@@ -119,11 +116,7 @@ function M.command_hm_help(event)
     if player and player.valid then player.print(msg) else print(msg) end
   end
   log_guidance("hm-help player=" .. tostring(event and event.player_index))
-  for _, entry in ipairs(HELP_LINES) do
-    if (not entry.setting) or shared.feature_enabled(entry.setting) then
-      reply(entry.key)
-    end
-  end
+  for _, key in ipairs(HELP_LINES) do reply(key) end
 end
 
 return M
