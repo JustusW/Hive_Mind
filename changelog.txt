@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.11.1
+Date: 2026-05-17
+  Bugfixes:
+    - Evolution gate returned current = 0.00 in the field even when the engine's /evolution command showed the real per-surface value (e.g. 0.8992). The shipped 0.11.0 used `pcall(enemy.get_evolution_factor, enemy, surface)` — two args. Factorio's binding only accepts 0 or 1 ("Expected 0 or 1 arguments but 2 were given") and raised silently inside the pcall, so current_evo always landed at 0. Fixed by calling with dot syntax and the surface as the only argument: `pcall(enemy.get_evolution_factor, surface)`. The helper lives in Force.read_evolution so both the gate and the pheromone-unlock check go through one code path.
+  Changes:
+    - Evolution-gated node count now uses an exponential curve. The previous linear formula (`threshold = (N - 1) * 0.05`) scaled above 1.0 past 21 nodes, which evolution can never reach — networks past that count were permanently locked out. The new curve: threshold(1) = 0; threshold(N >= 2) = `step * growth_base ^ (N - 2)` where growth_base is solved so threshold(50) = 0.90. Once enemy evolution crosses 0.90 the gate lifts entirely (`uncap_at_evolution`), so the late-game exponential never demands thresholds beyond what evolution can reach. Tunables in shared.network: evolution_step (0.05), uncap_at_node (50), uncap_at_evolution (0.90).
+---------------------------------------------------------------------------------------------------
 Version: 0.11.0
 Date: 2026-05-17
   Features:

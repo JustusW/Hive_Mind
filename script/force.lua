@@ -57,6 +57,21 @@ function M.get_enemy()
   return game.forces.enemy
 end
 
+-- Read the enemy force's evolution factor for `surface`. Centralised
+-- because the Factorio 2.0 binding requires dot syntax with `surface` as
+-- the only argument — Lua's colon syntax expands to two args, which the
+-- binding rejects with "Expected 0 or 1 arguments but 2 were given". The
+-- 0.11.0 release shipped the colon form and silently returned 0 from the
+-- pcall, locking the evolution gate at threshold-of-zero everywhere; this
+-- is the fix. pcall remains as a safety net against future API shifts.
+function M.read_evolution(surface)
+  local enemy = game.forces.enemy
+  if not (enemy and surface) then return 0 end
+  local ok, value = pcall(enemy.get_evolution_factor, surface)
+  if ok and type(value) == "number" then return value end
+  return 0
+end
+
 -- Default permission group used by hive directors. Blocks every action a
 -- god-controller could take to mine, drop, or transfer items. Players are
 -- moved to the "unlocked" group below for the duration of an anchor

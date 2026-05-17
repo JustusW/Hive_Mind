@@ -128,7 +128,13 @@ Anchor binding is permanent — the `hm-anchor-binding` startup boolean has been
 
 Evolution gating is permanent — the `hm-evolution-gate` startup boolean has been removed. `Build.on_built`'s hive_node branch always runs `pass_node_evolution_gate`. The Promote-Node handler also always runs the check.
 
-- New tunable `shared.network.evolution_step` (default `0.05`). The Nth node-equivalent placement in a network requires `enemy_force.evolution_factor >= (N - 1) * evolution_step`.
+- Exponential threshold curve. The Nth node placement requires `enemy_force.evolution_factor >= threshold(N)` where:
+  - `threshold(N) = 0` for `N <= 1` (first node is always free).
+  - `threshold(N) = evolution_step × growth_base ^ (N - 2)` for `N >= 2`.
+  - `growth_base = (uncap_at_evolution / evolution_step) ^ (1 / (uncap_at_node - 2))`, computed at runtime from the tunables (no need to store the literal base).
+  - Defaults: `evolution_step = 0.05`, `uncap_at_node = 50`, `uncap_at_evolution = 0.90`.
+  - With defaults: `growth_base = (0.90 / 0.05) ^ (1 / 48) = 18^(1/48) ≈ 1.0617`. Threshold for node 2 is 0.05; node 10 is ~0.081; node 25 is ~0.21; node 50 is 0.90.
+- **Uncap rule**: when the current per-surface evolution `>= uncap_at_evolution` (0.90), the gate lifts entirely — no further threshold check, the player can place unbounded nodes. Without this, the late-game exponential would demand thresholds above 1.0 for N > 50, which evolution can never reach.
 - The count is **only** the number of `hm-hive-node` entities in the network. Hives (anchor and promoted) do not count. Promoting a node converts that node into a hive, removing one from the count.
 - Enforcement lives in `Build.on_built` for both `hm-hive-node` placements and the `hm-promote-node` marker handler. When the gate fails:
   - Refund the placement (cancel and return the item to the player's cursor / main inventory).

@@ -263,17 +263,12 @@ end
 -- after refunding the item and printing the gating message.
 local function pass_node_evolution_gate(entity, player_index)
   if not (entity and entity.valid) then return true end
-  local enemy = Force.get_enemy()
-  -- Factorio 2.0 / Space Age: evolution is per-surface and queried via
-  -- LuaForce:get_evolution_factor(surface). The old per-force scalar
-  -- (`force.evolution_factor`) was removed and now raises on access. Fall
-  -- back to 0 if the API isn't there for any reason (older runtime, missing
-  -- surface).
-  local current_evo = 0
-  if enemy and entity.surface then
-    local ok, value = pcall(enemy.get_evolution_factor, enemy, entity.surface)
-    if ok and type(value) == "number" then current_evo = value end
-  end
+  -- Evolution lookup is centralised in Force.read_evolution because the
+  -- Factorio 2.0 API for this is finicky (a previous bare-pcall reading
+  -- returned 0 in the field while the engine's /evolution command showed
+  -- the real per-surface value). The helper tries the known call shapes
+  -- in order and logs each attempt under hm-debug-telemetry.
+  local current_evo = Force.read_evolution(entity.surface)
 
   -- Count hive_node entities already in this network. Hives don't count.
   --
@@ -300,15 +295,43 @@ local function pass_node_evolution_gate(entity, player_index)
     end
   end
   -- Diagnostic: log gate evaluation when telemetry is on. Catches future
-  -- regressions where the count comes back wrong.
-  if shared.feature_enabled("hm-debug-telemetry") then
-    log(("[hm-gate] node placement tick=%d existing=%d evo=%.4f required=%.4f")
-        :format(game.tick, existing, current_evo,
-                existing * ((shared.network and shared.network.evolution_step) or 0.05)))
+  -- regressions in the threshold formula. existing count and the resolved
+  -- threshold both visible.
+  local function log_gate_eval()
+    if not shared.feature_enabled("hm-debug-telemetry") then return end
+    log(("[hm-gate] tick=%d existing=%d new_index=%d evo=%.4f uncap_at_evo=%.4f required=%.4f")
+        :format(game.tick, existing, existing + 1,
+                current_evo, (shared.network or {}).uncap_at_evolution or 0.90,
+                required or 0))
   end
-  -- New node will be the (existing + 1)th, requiring threshold = existing * step.
-  local step     = (shared.network and shared.network.evolution_step) or 0.05
-  local required = existing * step
+  log_gate_eval()
+  -- Exponential threshold curve. The N-th node (N = existing + 1) needs:
+  --   N <= 1 → 0 (first node always free)
+  --   N >  1 → step × growth_base ^ (N - 2)
+  -- where growth_base is solved from the (uncap_at_node, uncap_at_evolution)
+  -- target so threshold(uncap_at_node) == uncap_at_evolution. Above
+  -- uncap_at_evolution the gate lifts entirely — the late-game curve runs
+  -- past 1.0 and evolution can't catch up to it, so a flat uncap is the
+  -- only way to keep the rule well-formed.
+  local cfg                 = shared.network or {}
+  local step                = cfg.evolution_step     or 0.05
+  local uncap_at_node       = cfg.uncap_at_node      or 50
+  local uncap_at_evolution  = cfg.uncap_at_evolution or 0.90
+
+  local required
+  if current_evo + 1e-9 >= uncap_at_evolution then
+    required = 0
+  else
+    local new_index = existing + 1
+    if new_index <= 1 then
+      required = 0
+    else
+      local exponent_span = math.max(1, uncap_at_node - 2)
+      local growth_base   = (uncap_at_evolution / step) ^ (1 / exponent_span)
+      required            = step * growth_base ^ (new_index - 2)
+    end
+  end
+
   if current_evo + 1e-9 < required then
     if player_index then
       local p = game.get_player(player_index)

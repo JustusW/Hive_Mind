@@ -152,14 +152,15 @@ end
 -- spam).
 
 local function current_max_evolution()
-  local enemy = Force.get_enemy()
-  if not (enemy and enemy.valid) then return 0 end
   local max_evo = 0
   if game.surfaces then
     for _, surface in pairs(game.surfaces) do
       if surface and surface.valid then
-        local ok, evo = pcall(enemy.get_evolution_factor, enemy, surface)
-        if ok and type(evo) == "number" and evo > max_evo then
+        -- Use Force.read_evolution (which tries multiple API shapes) so
+        -- this stays in sync with the evolution-gate reader and benefits
+        -- from the same diagnostic logging when telemetry is on.
+        local evo = Force.read_evolution(surface)
+        if type(evo) == "number" and evo > max_evo then
           max_evo = evo
         end
       end

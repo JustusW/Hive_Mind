@@ -236,14 +236,20 @@ shared.promotion =
   search_radius = 20      -- tiles around the player to find the target node
 }
 
--- Evolution-gated node count.
---   The Nth node-equivalent (hive_node + non-anchor hive) placement in a
---   network requires enemy_force.evolution_factor >= (N - 1) * evolution_step.
---   N = 1 always passes (threshold 0), N = 21 caps at evolution 1.0 with the
---   default step of 0.05.
+-- Evolution-gated node count, exponential curve.
+--   threshold(1)   = 0          (first node always free)
+--   threshold(N>1) = evolution_step × growth_base ^ (N - 2)
+--   growth_base    = (uncap_at_evolution / evolution_step) ^ (1 / (uncap_at_node - 2))
+--
+-- Defaults: node 2 needs evolution 0.05, node 50 needs ~0.90, growth_base
+-- ≈ 1.0617. Above uncap_at_evolution (0.90) the gate lifts entirely so the
+-- late-game curve can't demand thresholds beyond what evolution can ever
+-- reach.
 shared.network =
 {
-  evolution_step = 0.05
+  evolution_step      = 0.05,
+  uncap_at_node       = 50,
+  uncap_at_evolution  = 0.90
 }
 
 -- Pheromone unlock. The hm-pheromones-on recipe is locked until the
