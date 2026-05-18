@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.11.2
+Date: 2026-05-18
+  Bugfixes:
+    - Pheromone unlock no longer crashes the mod on first awaken. Pheromone.apply_unlock used `require("script.force")` inside an event-driven path to break a module-load cycle, but Factorio 2.0 raises "Require can't be used outside of control.lua parsing" the first time the unlock fired in the field. The function now uses the top-level Force binding that's already required at the head of pheromone.lua; the local require is gone.
+    - First-time guidance messages now actually print. guidance.lua was firing keys with underscores (`first_hive`, `first_creep`, `first_lab`, `first_research`) while locale/en/hive_reboot.cfg uses hyphens (`hm-guidance-first-hive`, ...), so every milestone after join silently failed to resolve. Renamed the M.fire calls in on_hive_built / on_creep_first_tile / on_lab_built / on_research_finished to match the locale.
+---------------------------------------------------------------------------------------------------
 Version: 0.11.1
 Date: 2026-05-17
   Bugfixes:

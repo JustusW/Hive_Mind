@@ -179,8 +179,10 @@ end
 local function apply_unlock(s, silent)
   if s.pheromones_unlocked then return end
   s.pheromones_unlocked = true
-  local Force_mod = require("script.force")
-  Force_mod.configure(Force_mod.get_hive())
+  -- Force is required at the top of this module; calling require() here
+  -- inside an event-driven path raises "Require can't be used outside of
+  -- control.lua parsing" in Factorio 2.0. Use the top-level binding.
+  Force.configure(Force.get_hive())
   log_pheromone("unlocked silent=" .. tostring(silent and true or false))
   if silent then return end
   for player_index in pairs(s.joined_players) do

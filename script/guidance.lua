@@ -62,19 +62,19 @@ end
 
 function M.on_hive_built(entity, player_index)
   if not (entity and entity.valid) then return end
-  M.fire("first_hive")
+  M.fire("first-hive")
 end
 
 function M.on_creep_first_tile(entity)
   -- Called from Creep.tick on the same branch that auto-researches
   -- hm-hive-labs. Cheap: the check inside fire() short-circuits after the
   -- first hit.
-  M.fire("first_creep")
+  M.fire("first-creep")
 end
 
 function M.on_lab_built(entity, player_index)
   if not (entity and entity.valid) then return end
-  M.fire("first_lab")
+  M.fire("first-lab")
 end
 
 function M.on_research_finished(event)
@@ -84,7 +84,7 @@ function M.on_research_finished(event)
   local name = event.research.name
   if type(name) ~= "string" or name:sub(1, 3) ~= "hm-" then return end
   if event.research.force.name ~= shared.force_name then return end
-  M.fire("first_research")
+  M.fire("first-research")
 end
 
 -- ── /hm-help ─────────────────────────────────────────────────────────────────
