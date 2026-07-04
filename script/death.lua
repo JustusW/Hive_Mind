@@ -278,9 +278,15 @@ function M.on_removed(event)
     Anchor.cancel(entity.unit_number)
     -- Anchor binding is permanent: every joined player whose only hive
     -- just collapsed gets a fresh Hive item. ensure_hive_available is
-    -- idempotent — players who still have a hive get nothing.
+    -- idempotent — players who still have a hive get nothing. The message
+    -- goes only to players who were actually re-granted (the grant bit),
+    -- because the silent re-grant read as "I lost everything and the mod
+    -- went dead".
     for player_index in pairs(State.get().joined_players) do
-      Anchor.ensure_hive_available(game.get_player(player_index))
+      local player = game.get_player(player_index)
+      if Anchor.ensure_hive_available(player) and player and player.valid then
+        player.print({"message.hm-network-collapsed"})
+      end
     end
     -- Recede creep no longer covered by a surviving source. After the
     -- untrack / collapse passes above, Hive.all() and state.hive_nodes

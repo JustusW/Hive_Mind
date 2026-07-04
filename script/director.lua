@@ -90,14 +90,16 @@ function M.update_hive_buttons(player)
     flow.add{
       type    = "button",
       name    = shared.gui.join_button,
-      caption = {"gui.hm-join-hive"}
+      caption = {"gui.hm-join-hive"},
+      tooltip = {"gui.hm-join-hive-tooltip"}
     }
   end
   if not flow[shared.gui.reject_button] then
     flow.add{
       type    = "button",
       name    = shared.gui.reject_button,
-      caption = {"gui.hm-reject-hive"}
+      caption = {"gui.hm-reject-hive"},
+      tooltip = {"gui.hm-reject-hive-tooltip"}
     }
   end
 end
@@ -391,11 +393,51 @@ end
 
 -- ── GUI events ───────────────────────────────────────────────────────────────
 
+-- Two-step commitment (0.12.0, complaint-driven). Both buttons are
+-- PERMANENT actions, so a single curious click must not commit. The first
+-- click "arms" the button — caption flips to an explicit confirm line and
+-- the style turns red — and only a second click executes. Arming one
+-- button disarms the other. No expiry timer: the armed state is itself
+-- the warning, and update_hive_buttons rebuilds pristine buttons on
+-- player-created / config-changed anyway.
+
+local function set_armed(element, confirm_caption)
+  if not (element and element.valid) then return end
+  element.caption = {confirm_caption}
+  element.tags    = {armed = true}
+  Safe.call("director.button_style", function() element.style = "red_button" end)
+end
+
+local function reset_armed(element, caption)
+  if not (element and element.valid) then return end
+  if element.tags and element.tags.armed then
+    element.caption = {caption}
+    element.tags    = {}
+    Safe.call("director.button_style", function() element.style = "button" end)
+  end
+end
+
 function M.on_gui_click(event)
-  local name = event.element.name
+  local element = event.element
+  if not (element and element.valid) then return end
+  local name = element.name
   if name ~= shared.gui.join_button and name ~= shared.gui.reject_button then return end
   local player = game.get_player(event.player_index)
   if not player then return end
+
+  local armed = element.tags and element.tags.armed
+  if not armed then
+    local flow = get_flow(player, false)
+    if name == shared.gui.join_button then
+      set_armed(element, "gui.hm-join-hive-confirm")
+      reset_armed(flow and flow[shared.gui.reject_button], "gui.hm-reject-hive")
+    else
+      set_armed(element, "gui.hm-reject-hive-confirm")
+      reset_armed(flow and flow[shared.gui.join_button], "gui.hm-join-hive")
+    end
+    return
+  end
+
   if name == shared.gui.join_button then
     M.join(player)
   else

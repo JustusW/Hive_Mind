@@ -98,11 +98,14 @@ local HELP_LINES =
   "hm-help-header",
   "hm-help-flow",
   "hm-help-pollution",
+  "hm-help-nests",
+  "hm-help-workers",
   "hm-help-pheromones",
   "hm-help-vents",
   "hm-help-promote",
   "hm-help-anchor",
   "hm-help-evolution",
+  "hm-help-forbidden",
   "hm-help-supremacy"
 }
 

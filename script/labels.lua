@@ -112,9 +112,25 @@ local function tick_player(player)
     return
   end
 
-  local hives = Network.hives_for_position(hive.surface, hive.position) or {hive}
+  -- Cached per-member resolution (same hive list hives_for_position would
+  -- return at the hive's own position) — also yields the network key for
+  -- the recruit-bucket lookup below.
+  local network = Network.cached_for_member(hive)
+  local hives = (network and network.hives) or {hive}
   local cap   = Cost.pollution_capacity(hives)
   local band, color = color_band(cap)
+
+  -- Nests + trickle for the tooltip (0.12.0, complaint-driven): the
+  -- readout is the only economy instrument, and a bare number can't
+  -- distinguish "earning slowly" from "earning nothing". spawner_count is
+  -- maintained by the unified scan's anchor pass; a missing bucket reads
+  -- as 0, which for a fresh network means the same thing to the player —
+  -- no income yet.
+  local nests = 0
+  if network and network.key then
+    local bucket = State.get().recruit_buckets[network.key]
+    if bucket and bucket.spawner_count then nests = bucket.spawner_count end
+  end
 
   local label = ensure_label(player)
   if not (label and label.valid) then return end
@@ -129,6 +145,12 @@ local function tick_player(player)
   if tags.band ~= band then
     label.style.font_color = color
     tags.band = band
+  end
+  if tags.nests ~= nests then
+    local per_min = nests * shared.recruit.per_spawner_per_second * 60
+    label.tooltip = {"gui.hm-pollution-tooltip",
+                     tostring(nests), string.format("%.1f", per_min)}
+    tags.nests = nests
   end
   label.tags = tags
 end

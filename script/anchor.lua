@@ -116,15 +116,20 @@ end
 -- inventory only if they have no other path to a hive. Called from
 -- Director.join (initial grant) and from the network-collapse handler
 -- (re-grant after total wipeout). Safe to call as often as you like.
+-- Returns true only when a seed was actually granted — the collapse
+-- handler uses the bit to message exactly the players who lost everything
+-- (the silent re-grant read as "I lost everything and the mod went dead").
 function M.ensure_hive_available(player)
-  if not (player and player.valid) then return end
+  if not (player and player.valid) then return false end
   local s = State.get()
-  if player_has_hive_path(s, player) then return end
+  if player_has_hive_path(s, player) then return false end
 
   local inv = player.get_main_inventory()
   if inv then
     inv.insert({name = shared.items.hive, count = 1})
+    return true
   end
+  return false
 end
 
 -- ── Construction lifecycle ─────────────────────────────────────────────────
@@ -220,6 +225,29 @@ local function complete(entity, hive_record)
   end
 end
 
+-- Silent-land warning (0.12.0, complaint-driven). The recruit trickle
+-- scales with unit-spawners inside the hive's recruit box (requirements →
+-- Recruitment); a hive that completes with zero nests in range earns
+-- nothing, which new players read as "the mod does nothing". Warn the
+-- owner at the moment the hive goes live, while relocation knowledge is
+-- still fresh. Not a one-shot guidance milestone: every silent anchor
+-- deserves the warning.
+local function warn_if_silent_land(record)
+  local entity = record and record.entity
+  if not (entity and entity.valid and record.owner_player_index) then return end
+  local r   = shared.ranges.hive
+  local pos = entity.position
+  local nests = entity.surface.count_entities_filtered{
+    area = {{pos.x - r, pos.y - r}, {pos.x + r, pos.y + r}},
+    type = "unit-spawner"
+  }
+  if nests > 0 then return end
+  local player = game.get_player(record.owner_player_index)
+  if player and player.valid then
+    player.print({"message.hm-hive-silent-land"})
+  end
+end
+
 function M.tick()
   local s = State.get()
   if not s.pending_anchor_constructions then return end
@@ -249,6 +277,7 @@ function M.tick()
       -- binding off the legacy path in build.lua fires this immediately
       -- on placement instead.
       Guidance.on_hive_built(record.entity, record.owner_player_index)
+      warn_if_silent_land(record)
     end
   end
 end
