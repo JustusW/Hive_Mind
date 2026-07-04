@@ -305,12 +305,82 @@ local function dispatch(record)
   local autonomous = pcall(group.set_autonomous)
   if not autonomous then group.start_moving() end
   Telemetry.bump_op("dispatch")
-  log_vent(("dispatch vent=%d added=%d pos=(%.1f,%.1f)")
-           :format(entity.unit_number, added,
+  log_vent(("dispatch vent=%d added=%d autonomous=%s pos=(%.1f,%.1f)")
+           :format(entity.unit_number, added, tostring(autonomous),
                    entity.position.x, entity.position.y))
 
-  record.gather_count = 0
-  record.seen_units   = {}
+  -- Reset the COUNT but KEEP seen_units. Dispatched units linger inside
+  -- the arrival ring for a few ticks while their group computes a path;
+  -- the pre-fix wholesale reset re-counted that standing crowd as fresh
+  -- arrivals on the very next scan pass, re-conscripted them into a new
+  -- group (add_member pulls a unit out of its previous group, destroying
+  -- it before it could move), and looped forever — observed in the field
+  -- as gather=105/3 with a dispatch every tick. Only never-seen units
+  -- count toward the next batch now; the cooldown in scan_one_vent is the
+  -- second half of the fix.
+  record.gather_count       = 0
+  record.last_dispatch_tick = game.tick
+
+  -- Bound seen_units: ids accumulate for the vent's lifetime (dead units
+  -- cannot be looked up by id to prune). Past 1000 entries wipe and accept
+  -- the one-time recount risk — harmless now that the cooldown exists.
+  local n = 0
+  for _ in pairs(record.seen_units or {}) do n = n + 1 end
+  if n > 1000 then record.seen_units = {} end
+end
+
+-- On-vent readiness badge: "gathered/size" floating above the vent, red
+-- when the batch is full. THE player-facing answer to "is this vent about
+-- to dispatch?". Render objects are world state (synced to every client),
+-- so writes are dirty-checked on (gather, size) — a quiet vent costs
+-- nothing. The object is attached to the entity and dies with it.
+local BADGE_FILLING = {r = 0.85, g = 0.85, b = 0.85, a = 0.9}
+local BADGE_FULL    = {r = 1.00, g = 0.30, b = 0.30, a = 1.0}
+
+local function update_gather_badge(record, size)
+  local entity = record.entity
+  if not (entity and entity.valid) then return end
+  local gather = math.min(record.gather_count or 0, size)
+
+  if record.badge_gather == gather and record.badge_size == size
+     and record.badge_id then
+    local existing = rendering.get_object_by_id(record.badge_id)
+    if existing and existing.valid then return end
+  end
+  if record.badge_id then
+    local old = rendering.get_object_by_id(record.badge_id)
+    if old and old.valid then old.destroy() end
+    record.badge_id = nil
+  end
+
+  local full = gather >= size
+  -- Two target shapes: 2.0 prefers {entity=..., offset=...}; older builds
+  -- took target + target_offset. Raw pcall — a render quirk must not take
+  -- down the scan.
+  local ok, obj = pcall(rendering.draw_text, {
+    text      = gather .. "/" .. size,
+    surface   = entity.surface,
+    target    = {entity = entity, offset = {0, -2.2}},
+    color     = full and BADGE_FULL or BADGE_FILLING,
+    scale     = 1.4,
+    alignment = "center"
+  })
+  if not ok then
+    ok, obj = pcall(rendering.draw_text, {
+      text          = gather .. "/" .. size,
+      surface       = entity.surface,
+      target        = entity,
+      target_offset = {0, -2.2},
+      color         = full and BADGE_FULL or BADGE_FILLING,
+      scale         = 1.4,
+      alignment     = "center"
+    })
+  end
+  if ok and obj then
+    record.badge_id     = obj.id
+    record.badge_gather = gather
+    record.badge_size   = size
+  end
 end
 
 local function scan_one_vent(record)
@@ -340,11 +410,20 @@ local function scan_one_vent(record)
   end
 
   local size = attack_group_size_for(record)
+  update_gather_badge(record, size)
   log_vent(("scan vent=%d gather=%d/%d radius=%d")
            :format(entity.unit_number, record.gather_count or 0, size,
                    shared.pheromone_vent.arrival_radius))
   if (record.gather_count or 0) >= size then
-    dispatch(record)
+    -- Dispatch cooldown: the second half of the churn fix (see dispatch's
+    -- reset comment) — a fired group gets at least this long to path away
+    -- before the vent may fire again.
+    local cd   = shared.pheromone_vent.dispatch_cooldown_ticks or (5 * 60)
+    local last = record.last_dispatch_tick
+    if not last or (game.tick - last) >= cd then
+      dispatch(record)
+      update_gather_badge(record, size)
+    end
   end
 end
 

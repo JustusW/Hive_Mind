@@ -309,6 +309,10 @@ shared.pheromone_vent =
   -- walk command still register as arrived; otherwise gather_count never
   -- crosses attack_group_size and the vent never dispatches.
   arrival_radius = 6,
+  -- Minimum ticks between dispatches per vent (5 s). Gives a dispatched
+  -- group time to path away before the next batch may fire; without it a
+  -- slow-to-move group was re-conscripted by the very next scan pass.
+  dispatch_cooldown_ticks = 5 * 60,
   -- Tile radius around the crafting player searched for the target vent
   -- when a vent-mode marker is crafted (mirrors shared.promotion.search_radius).
   mode_search_radius = 20

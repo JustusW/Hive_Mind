@@ -203,7 +203,8 @@ Bursts are **per-player and network-scoped**. Each player on the hive force can 
   - `group = surface.create_unit_group{ position = vent.position, force = hive_force }`.
   - For each in-radius hive-force unit (re-scanned at dispatch time): `group:add_member(unit)`.
   - `group.set_autonomous()` — autonomous groups are routed by the engine toward polluted chunks / player structures on their own. (`start_moving()`, which pre-0.12.0 builds called here, only executes a group's *existing* command; a group created without one never left the vent. A pcall fallback to `start_moving()` remains in case the API shifts.) `add_member` is pcall-guarded per unit — a unit already owned by another script group must not abort the dispatch.
-  - `gather_count = 0`; `seen_units = {}`. The reset also runs when `create_unit_group` returns nil, so a failed dispatch re-gathers instead of retrying every scan pass forever.
+  - `gather_count = 0`; `seen_units` is **kept**. Dispatched units linger inside the arrival ring while their group computes a path; a wholesale reset re-counted that standing crowd as fresh arrivals and re-conscripted it into a new group on the very next scan pass (each `add_member` pulls a unit out of its previous group, destroying it before it could move) — observed in the field as `gather=105/3` with a dispatch every tick. Only never-seen units count toward the next batch; `seen_units` is wiped past 1000 entries as a memory bound. A per-vent dispatch cooldown (`pheromone_vent.dispatch_cooldown_ticks`, default 300) additionally guarantees a fired group time to leave. The full reset (count + seen) still runs when the ring is empty at dispatch time or `create_unit_group` returns nil.
+  - Readiness badge: a render-object text `gathered/size` floats above each vent (red when full) — the player-facing readiness indicator. Dirty-checked on (gather, size), so quiet vents generate no render writes; the object is attached to the entity and dies with it. Dispatch telemetry logs `autonomous=<bool>` so the set_autonomous probe result is visible in the field.
 
 ### Modes
 
@@ -507,6 +508,7 @@ Five log lines, all gated on the `hm-debug-telemetry` **runtime-global** setting
 | `pheromone_vent.mode_factor` | `{small=0.5, default=1.0, large=2.0}` | |
 | `pheromone_vent.arrival_radius` | 6 | tiles — must be >= the `go_to_location` radius used by `command_unit_to_entity` (5) so biters that idle at the outer ring of their walk command still count as arrived; a smaller value never crosses `attack_group_size` and the vent never dispatches |
 | `pheromone_vent.mode_search_radius` | 20 | tiles — target-vent search radius around the player when a mode marker is crafted |
+| `pheromone_vent.dispatch_cooldown_ticks` | 300 | minimum ticks between dispatches per vent — half of the recount-churn fix |
 
 ## Player guidance
 
