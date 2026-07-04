@@ -256,6 +256,27 @@ local function dispatch(record)
     return
   end
 
+  -- Target first (0.12.0). Field telemetry proved set_autonomous is a
+  -- successful no-op here: autonomous=true on every dispatch while the
+  -- group idled at the vent forever — a script force has no pollution
+  -- context for the engine's attack-group AI to route by. The engine
+  -- still picks the destination (find_nearest_enemy); the player still
+  -- has no aim (requirements → Pheromone Vent non-goals). No enemy in
+  -- range → hold the full batch (badge stays red) and retry after the
+  -- cooldown, instead of minting doomed groups.
+  local target = surface.find_nearest_enemy{
+    position     = entity.position,
+    max_distance = shared.pheromone_vent.target_search_radius or 2000,
+    force        = hive_force
+  }
+  if not target then
+    log_vent(("dispatch_hold vent=%d no_target within=%d")
+             :format(entity.unit_number,
+                     shared.pheromone_vent.target_search_radius or 2000))
+    record.last_dispatch_tick = game.tick
+    return
+  end
+
   Telemetry.bump_op("find")
   local in_radius = surface.find_entities_filtered{
     position = entity.position,
@@ -284,29 +305,61 @@ local function dispatch(record)
     return
   end
 
+  record.dispatched_units = record.dispatched_units or {}
   local added = 0
   for _, unit in pairs(in_radius) do
     if unit.valid and unit.name ~= shared.entities.hive_worker then
-      -- add_member raises if the unit already belongs to another script
-      -- group (e.g. a pheromone burst gathering nearby). One contested
-      -- straggler must not abort the whole dispatch; raw pcall because the
-      -- success bit feeds the member count.
-      local ok = pcall(group.add_member, unit)
-      if ok then added = added + 1 end
+      local id = unit.unit_number
+      -- Dispatch-once: a unit that marched in an earlier group but still
+      -- lingers in the ring must not be re-conscripted — add_member rips
+      -- it out of its current group, destroying that group's momentum.
+      if not (id and record.dispatched_units[id]) then
+        -- add_member raises if the unit already belongs to another script
+        -- group (e.g. a pheromone burst gathering nearby). One contested
+        -- straggler must not abort the whole dispatch; raw pcall because
+        -- the success bit feeds the member count.
+        local ok = pcall(group.add_member, unit)
+        if ok then
+          added = added + 1
+          if id then record.dispatched_units[id] = true end
+        end
+      end
     end
   end
-  -- Autonomous hand-off — the intended behaviour since the 0.9.0 plan
-  -- ("engine routes via attack-group AI"). set_autonomous is the 2.0 API
-  -- for exactly that: autonomous groups seek polluted chunks / player
-  -- structures on their own. start_moving() alone only executes a group's
-  -- EXISTING command, and this group is created without one — a
-  -- command-less group never left the vent. Raw pcall (not Safe.call)
-  -- because the fallback is control flow.
-  local autonomous = pcall(group.set_autonomous)
-  if not autonomous then group.start_moving() end
+  if added == 0 then
+    -- Everyone in the ring already belongs to an earlier group; nothing
+    -- new to send. Reset the count (those arrivals are spoken for) and
+    -- wait for fresh recruits.
+    log_vent(("dispatch_skip vent=%d all_units_already_dispatched")
+             :format(entity.unit_number))
+    record.gather_count       = 0
+    record.last_dispatch_tick = game.tick
+    return
+  end
+
+  -- Order chain: attack-move to the engine-picked target (distraction
+  -- by_enemy so the group fights whatever it meets on the way);
+  -- set_autonomous only as fallback if the command API ever shifts; bare
+  -- start_moving as last resort. Raw pcalls — the chain is control flow.
+  local mode = "command"
+  local commanded = pcall(group.set_command, {
+    type        = defines.command.attack_area,
+    destination = target.position,
+    radius      = 32,
+    distraction = defines.distraction.by_enemy
+  })
+  if commanded then
+    pcall(group.start_moving)
+  elseif pcall(group.set_autonomous) then
+    mode = "autonomous"
+  else
+    mode = "moving"
+    group.start_moving()
+  end
   Telemetry.bump_op("dispatch")
-  log_vent(("dispatch vent=%d added=%d autonomous=%s pos=(%.1f,%.1f)")
-           :format(entity.unit_number, added, tostring(autonomous),
+  log_vent(("dispatch vent=%d added=%d mode=%s target=(%.1f,%.1f) pos=(%.1f,%.1f)")
+           :format(entity.unit_number, added, mode,
+                   target.position.x, target.position.y,
                    entity.position.x, entity.position.y))
 
   -- Reset the COUNT but KEEP seen_units. Dispatched units linger inside
@@ -321,12 +374,16 @@ local function dispatch(record)
   record.gather_count       = 0
   record.last_dispatch_tick = game.tick
 
-  -- Bound seen_units: ids accumulate for the vent's lifetime (dead units
-  -- cannot be looked up by id to prune). Past 1000 entries wipe and accept
-  -- the one-time recount risk — harmless now that the cooldown exists.
+  -- Bound seen_units / dispatched_units: ids accumulate for the vent's
+  -- lifetime (dead units cannot be looked up by id to prune). Past 1000
+  -- entries wipe and accept the one-time recount risk — harmless now that
+  -- the cooldown exists.
   local n = 0
   for _ in pairs(record.seen_units or {}) do n = n + 1 end
   if n > 1000 then record.seen_units = {} end
+  n = 0
+  for _ in pairs(record.dispatched_units or {}) do n = n + 1 end
+  if n > 1000 then record.dispatched_units = {} end
 end
 
 -- On-vent readiness badge: "gathered/size" floating above the vent, red

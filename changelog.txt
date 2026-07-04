@@ -17,6 +17,7 @@ Date: 2026-07-04
     - The [hm-gate] telemetry line reports the actual node threshold; it previously read the value before it was computed and always logged required=0.
     - Entities restored after a blocked director mine are re-tracked through the script-built pipeline (raise_built); a restored Hive Node used to come back untracked and permanently inert.
     - Vent dispatch no longer re-conscripts the same standing crowd into a fresh unit group on every scan pass (each add_member yanked members out of the previous group, destroying it before it could move - observed as gather=105/3 with a dispatch every tick). Dispatched units stay marked as seen, and a 5-second per-vent dispatch cooldown gives every group time to path away. Dispatch telemetry now logs whether set_autonomous succeeded.
+    - Vent and pheromone-burst dispatches now actually march. Field telemetry showed set_autonomous succeeding while every group idled at the vent forever - a script force has no pollution context for the engine's attack-group routing. Dispatch now attack-moves to the nearest engineer presence picked by the engine (find_nearest_enemy, distraction by-enemy), with autonomy only as an API-shift fallback. A vent with no enemy in range holds its full batch (red counter) instead of minting idle groups, and no unit is ever conscripted into a second group.
   Optimisations:
     - Vent destination resolution uses the cached per-member network resolver instead of a full overlap walk per recruited unit per vent, and the per-player pollution read-out reuses the same cached resolution.
   Changes:
@@ -24,6 +25,7 @@ Date: 2026-07-04
     - readme.md rewritten to match current behaviour; locale entries for the removed startup settings purged.
     - Promoted hives are now non-minable at the entity level, matching the one-way promotion rule. The never-wired demotion path is removed.
     - Dead code removed: the legacy hive placement path (pre-anchor-binding), the pre-0.9.0 bulk recruit/absorb entry points, and the unwired vent removal handler.
+    - Joining the hive now destroys the abandoned engineer body - "the body is gone", literally. The husk was a player-force military target standing at spawn: it skewed dispatch routing and armed the forbidden zone around itself.
 ---------------------------------------------------------------------------------------------------
 Version: 0.11.2
 Date: 2026-05-18

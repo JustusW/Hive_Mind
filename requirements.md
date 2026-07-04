@@ -60,7 +60,7 @@ These rules describe **recipe** placement (where the recipe shows in the craftin
 - **Per-player, network-scoped.** Each player on the hive force can have at most one live burst. A player's burst only diverts the recruitment / disgorge of their own network — other players' networks are untouched. Disgorge releases only creatures stored in the caster's network; other networks' chests are never drained by another player's burst.
 - The burst behaves like a temporary, building-less Pheromone Vent. The caster's network's incoming biter stream (recruited and disgorged) is diverted to the burst position. Biters arriving at the spot attack engineer-aligned stuff there (vehicles, structures within the immediate area).
 - The disgorge releases enough stored creatures to feed the burst — a small multiple of X — not the whole stockpile. Triggering pheromones on a network with thousands of stored creatures does not dump them all in one freeze; the rest stay in storage for future bursts.
-- Once **X biters** have arrived (X = the same `attack_group_size` a default-mode Pheromone Vent uses, scaled by Attack Group Size tech), they form an autonomous attack group and disperse — the engine routes them onward toward player infrastructure.
+- Once **X biters** have arrived (X = the same `attack_group_size` a default-mode Pheromone Vent uses, scaled by Attack Group Size tech), they form an attack group and disperse — dispatched at the nearest engineer presence the engine can find, fighting whatever they meet on the way.
 - Re-crafting **Release Pheromones** while the same caster's burst is gathering cancels their previous gather (no group is dispatched). Re-crafting after the caster's group has dispatched is fine — the new gather starts; the dispersed group runs its course independently. Other players' bursts are not affected by either case.
 - A 30-second safety timeout clears each burst independently when it never reaches X — so a burst placed somewhere with no biters in attack range eventually releases the caster's recruitment back to normal instead of permanently diverting it.
 
@@ -69,7 +69,7 @@ These rules describe **recipe** placement (where the recipe shows in the craftin
 - Buildable anywhere. No network range requirement. No pollution cost.
 - Belongs to the network of the placing player's hive. If the player has no hive when placing, the vent dies on placement. If the player's hive is later destroyed without replacement, the vent dies with the network.
 - No recruitment range of its own. Diverts the network's incoming biter stream to itself, the same way Pheromones divert it to a player.
-- Gathers biters until the vent's `attack_group_size` arrive, then forms an autonomous attack group via the engine. The hive does not target — the engine routes the group toward polluted chunks and enemy structures of its own accord.
+- Gathers biters until the vent's `attack_group_size` arrive, then dispatches them as an attack group at the nearest engineer presence the engine can find. The hive does not aim — the engine picks the destination, and the group fights whatever it meets on the way. If no engineer presence exists within search range, the vent holds its full batch (red counter) until there is a war to feed.
 - Trade-off is opportunity cost: every biter diverted is one the hive doesn't absorb. Place too many and the network starves.
 - Per-vent mode: `small` / `default` / `large`. Multiplies `attack_group_size` by `0.5×` / `1×` / `2×`. Set via marker-item recipe (same UX as Pheromones).
 

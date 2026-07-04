@@ -117,9 +117,16 @@ function M.apply(player)
   Force.configure(force)
   player.force = force
   player.permission_group = Force.get_permission_group()
+  -- "The body is gone" (requirements → Player flow) — literally. The god
+  -- controller detaches the character but leaves the entity standing in
+  -- the world as a player-force husk: a military target that skews
+  -- dispatch routing, a forbidden-zone trigger around spawn, and a
+  -- fiction break. Capture it before the controller swap and destroy it.
+  local body = player.character
   if player.controller_type ~= defines.controllers.god then
     player.set_controller({type = defines.controllers.god})
   end
+  if body and body.valid then body.destroy() end
   local inv = player.get_main_inventory()
   if inv then inv.clear() end
   player.clear_cursor()

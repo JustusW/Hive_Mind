@@ -274,12 +274,32 @@ local function dispatch(s, burst)
         end
       end
     end
-    -- Autonomous hand-off, same rationale as Vent.dispatch: the requirement
-    -- is "they form an autonomous attack group and disperse — the engine
-    -- routes them onward". set_autonomous is that API; start_moving() alone
-    -- only executes an existing command, which this group doesn't have.
-    local autonomous = pcall(group.set_autonomous)
-    if not autonomous then group.start_moving() end
+    -- Order chain, same rationale as Vent.dispatch (0.12.0): field
+    -- telemetry proved set_autonomous is a successful no-op for a script
+    -- force (no pollution context to route by). The engine picks the
+    -- destination via find_nearest_enemy; attack-move there, autonomous
+    -- only as API-shift fallback. A burst with no enemy anywhere simply
+    -- releases the group in place — the burst record clears either way,
+    -- so there is no churn to guard against here.
+    local target = surface.find_nearest_enemy{
+      position     = burst.position,
+      max_distance = shared.pheromone_vent.target_search_radius or 2000,
+      force        = hive_force
+    }
+    local commanded = false
+    if target then
+      commanded = pcall(group.set_command, {
+        type        = defines.command.attack_area,
+        destination = target.position,
+        radius      = 32,
+        distraction = defines.distraction.by_enemy
+      })
+      if commanded then pcall(group.start_moving) end
+    end
+    if not commanded then
+      local autonomous = pcall(group.set_autonomous)
+      if not autonomous then group.start_moving() end
+    end
     Telemetry.bump_op("dispatch")
   end
 
