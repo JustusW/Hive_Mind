@@ -183,6 +183,14 @@ local function apply_unlock(s, silent)
   -- inside an event-driven path raises "Require can't be used outside of
   -- control.lua parsing" in Factorio 2.0. Use the top-level binding.
   Force.configure(Force.get_hive())
+  -- Belt-and-braces direct enable, matching the other gameplay-event
+  -- unlocks (anchor completion, first creep): if the always-enabled set
+  -- ever regresses, the recipe still flips on here.
+  local force = Force.get_hive()
+  if force then
+    local recipe = force.recipes[shared.recipes.pheromones_on]
+    if recipe then recipe.enabled = true end
+  end
   log_pheromone("unlocked silent=" .. tostring(silent and true or false))
   if silent then return end
   for player_index in pairs(s.joined_players) do

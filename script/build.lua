@@ -24,7 +24,6 @@ local State     = require("script.state")
 local Force     = require("script.force")
 local Hive      = require("script.hive")
 local Cost      = require("script.cost")
-local Death     = require("script.death")
 local Workers   = require("script.workers")
 local Vent      = require("script.vent")
 local Anchor    = require("script.anchor")
@@ -269,29 +268,6 @@ local function on_anchor_placed(entity, player_index)
   Anchor.start_construction(entity, player_index, Hive.get_storage(entity))
 end
 
--- Legacy hive placement (anchor-binding setting OFF). Behaviour the mod had
--- before the anchor rework: any prior hive of this player is destroyed, the
--- new one is fully live immediately, gated recipes unlock at once, and the
--- placed item is refunded so the cursor stays loaded.
-local function on_legacy_hive_placed(entity, player_index)
-  Death.destroy_previous_player_hives(player_index, entity)
-  Hive.track(player_index, entity)
-  Network.ensure_chest_at_primary(entity)
-  Hive.chart(entity, shared.ranges.hive)
-
-  local tech = entity.force.technologies[shared.technologies.hive_spawners]
-  if tech and not tech.researched then tech.researched = true end
-  for _, rname in pairs({
-    shared.recipes.hive_node,
-    shared.recipes.hive_spawner,
-    shared.recipes.hive_spitter_spawner,
-    shared.recipes.promote_node
-  }) do
-    local recipe = entity.force.recipes[rname]
-    if recipe then recipe.enabled = true end
-  end
-end
-
 -- Evolution gate for hive_node placement. Counts existing hive_node entities
 -- in the network the new node would join (using node placement-reach so
 -- chains can extend outward). Returns true if the placement passes; false
@@ -329,17 +305,6 @@ local function pass_node_evolution_gate(entity, player_index)
       end
     end
   end
-  -- Diagnostic: log gate evaluation when telemetry is on. Catches future
-  -- regressions in the threshold formula. existing count and the resolved
-  -- threshold both visible.
-  local function log_gate_eval()
-    if not shared.feature_enabled("hm-debug-telemetry") then return end
-    log(("[hm-gate] tick=%d existing=%d new_index=%d evo=%.4f uncap_at_evo=%.4f required=%.4f")
-        :format(game.tick, existing, existing + 1,
-                current_evo, (shared.network or {}).uncap_at_evolution or 0.90,
-                required or 0))
-  end
-  log_gate_eval()
   -- Exponential threshold curve. The N-th node (N = existing + 1) needs:
   --   N <= 1 → 0 (first node always free)
   --   N >  1 → step × growth_base ^ (N - 2)
@@ -365,6 +330,16 @@ local function pass_node_evolution_gate(entity, player_index)
       local growth_base   = (uncap_at_evolution / step) ^ (1 / exponent_span)
       required            = step * growth_base ^ (new_index - 2)
     end
+  end
+
+  -- Diagnostic: log gate evaluation when telemetry is on. Logged AFTER the
+  -- threshold is computed — the previous version invoked this before the
+  -- `required` local existed, so the closure captured a nil global and
+  -- every [hm-gate] line reported required=0.
+  if shared.feature_enabled("hm-debug-telemetry") then
+    log(("[hm-gate] tick=%d existing=%d new_index=%d evo=%.4f uncap_at_evo=%.4f required=%.4f")
+        :format(game.tick, existing, existing + 1,
+                current_evo, uncap_at_evolution, required))
   end
 
   if current_evo + 1e-9 < required then

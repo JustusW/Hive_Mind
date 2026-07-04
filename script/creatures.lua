@@ -193,28 +193,6 @@ function M.absorb_at_hive(entity)
   end
 end
 
-function M.tick_absorption()
-  local s = State.get()
-  -- Per-network: skip absorption only for hives whose network has an
-  -- active burst (so disgorged units aren't re-eaten on their way out).
-  -- Other networks keep absorbing normally.
-  local bursts_by_network = resolve_bursts_by_network(s)
-  for _, hive in pairs(Hive.all()) do
-    local network = Network.cached_for_member(hive)
-    local paused = network and network.key and bursts_by_network[network.key] ~= nil
-    if not paused then M.absorb_at_hive(hive) end
-  end
-  -- Hive nodes also absorb (0.9.0) — they have no chest of their own, so
-  -- absorbed creatures route to the chest of the nearest hive.
-  local ctx = M.recruit_setup_tick()
-  if ctx then
-    for _, node_data in pairs(s.hive_nodes) do
-      local node = node_data.entity
-      if node and node.valid then M.absorb_at_node(node, ctx) end
-    end
-  end
-end
-
 -- Eat any hive-eligible unit standing on the node into the chest of the
 -- nearest hive on the surface. Mirrors absorb_at_hive but resolves the
 -- chest via the cached_nearest_hive lookup.
@@ -505,24 +483,6 @@ function M.recruit_at_member(entity, kind, ctx)
     if default_target then
       local radius = shared.ranges.hive_node * ctx.factor
       recruit_around(entity, radius, default_target, ctx, bucket, network)
-    end
-  end
-end
-
--- Legacy bulk entry — runs over all members in one go. Retained for callers
--- that need a non-spread sweep (none today after the unified scan landed in
--- 0.9.0); the unified scan calls recruit_at_member directly instead.
-function M.tick_recruitment()
-  local ctx = M.recruit_setup_tick()
-  if not ctx then return end
-
-  for _, hive in pairs(ctx.hives) do
-    M.recruit_at_member(hive, "hive", ctx)
-  end
-  for _, node_data in pairs(ctx.state.hive_nodes) do
-    local node = node_data.entity
-    if node and node.valid then
-      M.recruit_at_member(node, "hive_node", ctx)
     end
   end
 end

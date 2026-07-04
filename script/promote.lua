@@ -7,9 +7,8 @@
 -- membership, charges shared.promotion.cost from the network's pollution
 -- pool, destroys the node, and creates an `hm-hive` at the same position.
 --
--- The new hive is "promoted": it is minable (mining demotes back to a node)
--- and skips the 30-second anchor construction window. The anchor's
--- permanence rule does not apply.
+-- The new hive is "promoted": it skips the 30-second anchor construction
+-- window and is non-minable like the anchor — promotion is one-way.
 --
 -- The marker item is consumed unconditionally (event.item_stack.clear()).
 -- If no eligible target is in range, no pollution is charged — the player
@@ -99,9 +98,12 @@ local function swap_node_for_hive(node, player_index)
   local record = Hive.get_storage(hive)
   if record then record.is_promoted = true end
 
-  -- Belt-and-braces: ensure the hive isn't carrying the non-minable flag
-  -- the anchor lock-in writes. Promoted hives stay minable.
-  Safe.call("promote.minable_unlock", function() hive.minable = true end)
+  -- Promotion is one-way (requirements → Promotion): promoted hives are
+  -- non-minable like the anchor. The previous build left them minable for
+  -- a demotion path that was never wired up — which also let a player
+  -- inside their own 30-second unlocked permission window mine a promoted
+  -- hive straight into the restore path.
+  Safe.call("promote.minable_lock", function() hive.minable = false end)
 
   return hive
 end
@@ -168,38 +170,6 @@ function M.on_crafted(event)
 
   Telemetry.bump_op("dispatch")  -- reuse a counter; promotion is rare
   player.print({"message.hm-promote-node-success"})
-end
-
--- Mining a promoted hive demotes it back to a hive_node. Called from the
--- existing on_player_mined_entity handler in director.lua. Returns true if
--- the entity was promoted and was demoted; false otherwise (caller falls
--- through to default mining behavior).
-function M.demote_if_promoted(entity)
-  if not (entity and entity.valid and entity.name == shared.entities.hive) then return false end
-  local record = Hive.get_storage(entity)
-  if not (record and record.is_promoted) then return false end
-
-  local surface = entity.surface
-  local position = {x = entity.position.x, y = entity.position.y}
-  local force = entity.force
-  local player_index = nil  -- node has no per-player owner; tracked in hive_nodes
-
-  -- Destroy the hive entity (this also drops its chest via the death
-  -- pipeline, which disgorges stored creatures as live units — same as a
-  -- normal hive death). This is the cost of demotion.
-  entity.destroy({raise_destroy = true})
-
-  local node = surface.create_entity{
-    name        = shared.entities.hive_node,
-    position    = position,
-    force       = force,
-    raise_built = false
-  }
-  if node and node.valid then
-    Hive.track_node(node)
-    Hive.chart(node, shared.ranges.hive_node)
-  end
-  return true
 end
 
 return M

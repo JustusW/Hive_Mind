@@ -1,6 +1,14 @@
 -- Hive force, permission group, and recipe/tech enable matrix.
 
 local shared = require("shared")
+-- State is imported at module top on purpose: build_always_enabled used to
+-- require() it lazily at call time, and Factorio 2.0 raises "Require can't
+-- be used outside of control.lua parsing" on every runtime require — the
+-- surrounding pcall swallowed the raise, so the pheromones unlock flag was
+-- never read and the recipe never enabled. Same crash class as the 0.9.2 /
+-- 0.11.2 fixes; this one hid behind the pcall. No cycle: state.lua imports
+-- nothing.
+local State  = require("script.state")
 
 local M = {}
 
@@ -14,15 +22,11 @@ local M = {}
 --   * hm-pollution-generator is gated on the hm-debug-vent startup setting.
 local function build_always_enabled()
   local list = {}
-  -- Pheromones unlock is stateful — require the runtime State module
-  -- lazily so this file doesn't import State at top level (Force is one
-  -- of the lowest modules in the dependency graph).
-  local ok, State = pcall(require, "script.state")
-  if ok and State then
-    local s = State.get()
-    if s and s.pheromones_unlocked then
-      list[#list + 1] = shared.recipes.pheromones_on
-    end
+  -- Pheromones unlock is stateful; see the State import note at the top of
+  -- this file for why the previous lazy require silently broke this branch.
+  local s = State.get()
+  if s and s.pheromones_unlocked then
+    list[#list + 1] = shared.recipes.pheromones_on
   end
   -- Debug pollution vent is off by default; only expose the recipe when
   -- the startup setting flips it on.

@@ -99,12 +99,30 @@ data:extend(
     }
   },
 
-  -- Offense: vent placement is the natural moment, with the read-chain as
-  -- fallback (pheromones unlock before vents are researched).
+  -- Promotion: chained off the nodes page — it is the nodes mechanic's
+  -- natural continuation (a node slot becomes a second hive).
   tip{
-    name         = "hm-tips-offense",
+    name         = "hm-tips-promotion",
     order        = "g",
     dependencies = {"hm-tips-nodes"},
+    trigger      = {type = "dependencies-met"}
+  },
+
+  -- Pheromones: chained off the nodes page (the unlock threshold matches
+  -- the second node's evolution gate, so the timing lines up in play).
+  tip{
+    name         = "hm-tips-pheromones",
+    order        = "h",
+    dependencies = {"hm-tips-nodes"},
+    trigger      = {type = "dependencies-met"}
+  },
+
+  -- Vents: vent placement is the natural moment, with the read-chain off
+  -- the pheromones page as fallback (mode markers are taught here).
+  tip{
+    name         = "hm-tips-vents",
+    order        = "i",
+    dependencies = {"hm-tips-pheromones"},
     trigger =
     {
       type = "or",
@@ -118,7 +136,7 @@ data:extend(
 
   tip{
     name         = "hm-tips-rules",
-    order        = "h",
+    order        = "j",
     dependencies = {"hm-tips-anchor"},
     trigger      = {type = "dependencies-met"}
   }

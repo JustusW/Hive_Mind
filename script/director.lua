@@ -357,11 +357,18 @@ function M.restore_mined_entities()
     local surface = game.surfaces[r.surface_index]
     if surface then
       Safe.call("director.restore_mined", function()
+        -- raise_built so the script-built path in Build.on_built re-tracks
+        -- the restored entity (hive / node / lab / vent / generator, proxy
+        -- swap included). Without it a restored hive_node came back
+        -- untracked — and nodes have no world-scan safety net, so it was
+        -- permanently inert. Non-hive-force restores are unaffected:
+        -- on_built early-returns on the force check.
         surface.create_entity{
-          name      = r.name,
-          position  = r.position,
-          direction = r.direction,
-          force     = r.force_name
+          name        = r.name,
+          position    = r.position,
+          direction   = r.direction,
+          force       = r.force_name,
+          raise_built = true
         }
       end)
     end

@@ -18,8 +18,8 @@
 --
 -- Lifecycle:
 --   Vent.on_built(entity, player_index)  → register or kill on hiveless
---   Vent.on_destroyed(entity)            → clear state + cleanup
 --   Vent.tick(tick)                      → arrival scan + dispatch (work-spread)
+--   (removal is handled inline by Death.on_removed)
 
 local shared    = require("shared")
 local State     = require("script.state")
@@ -101,12 +101,8 @@ function M.on_built(entity, player_index)
   }
 end
 
-function M.on_destroyed(entity)
-  if not (entity and entity.valid) then return end
-  if entity.name ~= shared.entities.pheromone_vent then return end
-  local s = State.get()
-  s.pheromone_vents[entity.unit_number] = nil
-end
+-- Removal is handled inline by Death.on_removed (state record cleared
+-- there); stale records also self-clean at the top of M.tick.
 
 -- ── Sizing ──────────────────────────────────────────────────────────────────
 
