@@ -20,6 +20,9 @@ local State     = require("script.state")
 local Force     = require("script.force")
 local Telemetry = require("script.telemetry")
 local Safe      = require("script.safe")
+-- For find_dispatch_target (shared dispatch-target selection). No cycle:
+-- vent.lua does not require pheromone.
+local Vent      = require("script.vent")
 
 local M = {}
 
@@ -276,21 +279,18 @@ local function dispatch(s, burst)
     end
     -- Order chain, same rationale as Vent.dispatch (0.12.0): field
     -- telemetry proved set_autonomous is a successful no-op for a script
-    -- force (no pollution context to route by). The engine picks the
-    -- destination via find_nearest_enemy; attack-move there, autonomous
-    -- only as API-shift fallback. A burst with no enemy anywhere simply
-    -- releases the group in place — the burst record clears either way,
-    -- so there is no churn to guard against here.
-    local target = surface.find_nearest_enemy{
-      position     = burst.position,
-      max_distance = shared.pheromone_vent.target_search_radius or 2000,
-      force        = hive_force
-    }
+    -- force (no pollution context to route by). Vent.find_dispatch_target
+    -- picks the destination (nearest first, then surface-wide fallback);
+    -- attack-move there, autonomous only as API-shift fallback. A burst
+    -- with no engineer presence anywhere simply releases the group in
+    -- place — the burst record clears either way, so there is no churn to
+    -- guard against here.
+    local target_pos = Vent.find_dispatch_target(surface, burst.position, hive_force)
     local commanded = false
-    if target then
+    if target_pos then
       commanded = pcall(group.set_command, {
         type        = defines.command.attack_area,
-        destination = target.position,
+        destination = target_pos,
         radius      = 32,
         distraction = defines.distraction.by_enemy
       })

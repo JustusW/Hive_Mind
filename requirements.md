@@ -69,7 +69,7 @@ These rules describe **recipe** placement (where the recipe shows in the craftin
 - Buildable anywhere. No network range requirement. No pollution cost.
 - Belongs to the network of the placing player's hive. If the player has no hive when placing, the vent dies on placement. If the player's hive is later destroyed without replacement, the vent dies with the network.
 - No recruitment range of its own. Diverts the network's incoming biter stream to itself, the same way Pheromones divert it to a player.
-- Gathers biters until the vent's `attack_group_size` arrive, then dispatches them as an attack group at the nearest engineer presence the engine can find. The hive does not aim — the engine picks the destination, and the group fights whatever it meets on the way. If no engineer presence exists within search range, the vent holds its full batch (red counter) until there is a war to feed.
+- Gathers biters until the vent's `attack_group_size` arrive, then dispatches them as an attack group at the nearest engineer presence the engine can find. The hive does not aim — the engine picks the destination, and the group fights whatever it meets on the way. Distance does not matter — the hive smells the engineer anywhere on the surface. Only when the surface has no engineer presence at all does the vent hold its full batch (red counter) until there is a war to feed.
 - Trade-off is opportunity cost: every biter diverted is one the hive doesn't absorb. Place too many and the network starves.
 - Per-vent mode: `small` / `default` / `large`. Multiplies `attack_group_size` by `0.5×` / `1×` / `2×`. Set via marker-item recipe (same UX as Pheromones).
 

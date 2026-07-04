@@ -243,6 +243,35 @@ end
 
 -- ── Arrival scan + dispatch (work-spread) ───────────────────────────────────
 
+-- Engine-side target selection for dispatched attack groups (also used by
+-- the pheromone burst dispatch). Three tiers:
+--   1. find_nearest_enemy within target_search_radius — nearest military
+--      presence; the normal case, best routing.
+--   2. Any military-target engineer entity anywhere on the surface
+--      (limit-1 filtered scan) — distance must not strand a full vent;
+--      the hive smells the engineer from anywhere.
+--   3. Any engineer entity at all (crash-site wreckage, a lone pipe).
+-- Returns a position or nil — nil means the surface truly has no engineer
+-- presence and there is no war to feed.
+function M.find_dispatch_target(surface, position, hive_force)
+  local target = surface.find_nearest_enemy{
+    position     = position,
+    max_distance = shared.pheromone_vent.target_search_radius or 2000,
+    force        = hive_force
+  }
+  if target and target.valid then return target.position end
+
+  local player_force = game.forces.player
+  if not player_force then return nil end
+  local found = surface.find_entities_filtered{
+    force = player_force, is_military_target = true, limit = 1
+  }
+  if found and found[1] and found[1].valid then return found[1].position end
+  found = surface.find_entities_filtered{force = player_force, limit = 1}
+  if found and found[1] and found[1].valid then return found[1].position end
+  return nil
+end
+
 local function dispatch(record)
   local entity = record.entity
   if not (entity and entity.valid) then
@@ -260,19 +289,14 @@ local function dispatch(record)
   -- successful no-op here: autonomous=true on every dispatch while the
   -- group idled at the vent forever — a script force has no pollution
   -- context for the engine's attack-group AI to route by. The engine
-  -- still picks the destination (find_nearest_enemy); the player still
-  -- has no aim (requirements → Pheromone Vent non-goals). No enemy in
-  -- range → hold the full batch (badge stays red) and retry after the
-  -- cooldown, instead of minting doomed groups.
-  local target = surface.find_nearest_enemy{
-    position     = entity.position,
-    max_distance = shared.pheromone_vent.target_search_radius or 2000,
-    force        = hive_force
-  }
-  if not target then
-    log_vent(("dispatch_hold vent=%d no_target within=%d")
-             :format(entity.unit_number,
-                     shared.pheromone_vent.target_search_radius or 2000))
+  -- still picks the destination (find_dispatch_target); the player still
+  -- has no aim (requirements → Pheromone Vent non-goals). No engineer
+  -- presence anywhere on the surface → hold the full batch (badge stays
+  -- red) and retry after the cooldown, instead of minting doomed groups.
+  local target_pos = M.find_dispatch_target(surface, entity.position, hive_force)
+  if not target_pos then
+    log_vent(("dispatch_hold vent=%d no_engineer_presence_on_surface")
+             :format(entity.unit_number))
     record.last_dispatch_tick = game.tick
     return
   end
@@ -344,7 +368,7 @@ local function dispatch(record)
   local mode = "command"
   local commanded = pcall(group.set_command, {
     type        = defines.command.attack_area,
-    destination = target.position,
+    destination = target_pos,
     radius      = 32,
     distraction = defines.distraction.by_enemy
   })
@@ -359,7 +383,7 @@ local function dispatch(record)
   Telemetry.bump_op("dispatch")
   log_vent(("dispatch vent=%d added=%d mode=%s target=(%.1f,%.1f) pos=(%.1f,%.1f)")
            :format(entity.unit_number, added, mode,
-                   target.position.x, target.position.y,
+                   target_pos.x, target_pos.y,
                    entity.position.x, entity.position.y))
 
   -- Reset the COUNT but KEEP seen_units. Dispatched units linger inside
