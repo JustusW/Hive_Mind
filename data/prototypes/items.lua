@@ -215,11 +215,19 @@ pollution_science.icons =
 prototypes[#prototypes + 1] = pollution_science
 
 -- One hidden item per unit type — creature storage in hive chests.
+-- localised_name wraps the unit's own name ("Stored <unit>") so chest
+-- tooltips don't fall back to the nonexistent item-name.hm-creature-<unit>
+-- key (rendered as "Unknown key: ..." in the storage GUI). Prefer the unit
+-- prototype's explicit localised_name when it carries one (modded units);
+-- default to its entity-name key otherwise.
 for unit_name, unit in pairs(data.raw.unit) do
   local creature_item =
   {
     type = "item",
     name = shared.creature_item_name(unit_name),
+    localised_name = {"item-name.hm-creature",
+                      unit.localised_name or {"entity-name." .. unit_name}},
+    localised_description = {"item-description.hm-creature"},
     subgroup = "intermediate-product",
     order = "z[hive]-u[" .. unit_name .. "]",
     hidden = true,

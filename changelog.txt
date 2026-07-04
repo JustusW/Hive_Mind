@@ -10,6 +10,7 @@ Date: 2026-07-04
     - Vents on a different surface than the recruited biter are no longer offered as walk destinations.
     - /hm-help no longer describes the removed linear evolution gate; the line matches the exponential curve and the 0.90 uncap that shipped in 0.11.1.
     - The Hive item tooltip shows its commitment warning again. The intended text was dead locale (overridden by the generic cost line) and referenced the removed Hive Anchor Binding setting; it now carries the 30-second escape hatch, the permanence rule, placement guidance, and the reseed-on-collapse rule.
+    - Stored creature items in the hive storage no longer render as "Unknown key: item-name.hm-creature-...". They now show "Stored <unit name>", reusing each unit's own localised name — covers modded units too — plus a description explaining what stored creatures are for.
   Optimisations:
     - Vent destination resolution uses the cached per-member network resolver instead of a full overlap walk per recruited unit per vent, and the per-player pollution read-out reuses the same cached resolution.
   Changes:
