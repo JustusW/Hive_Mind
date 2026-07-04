@@ -144,4 +144,22 @@ for _, tier in pairs(shared.worm_tiers) do
   }
 end
 
+-- Pheromone Vent mode markers (0.12.0): zero-ingredient marker recipes,
+-- consumed on craft (Vent.on_mode_crafted). Production tab alongside
+-- Release Pheromones / Promote Node per the crafting-menu rule. Unlocked
+-- with the hm-pheromone-vent tech.
+for _, mode in pairs(shared.vent_modes) do
+  recipes[#recipes + 1] =
+  {
+    type = "recipe",
+    name = shared.vent_mode_marker[mode],
+    localised_name = {"recipe-name." .. shared.vent_mode_marker[mode]},
+    subgroup = subgroup_pheromones,
+    enabled = false,
+    energy_required = 0.5,
+    ingredients = {},
+    results = {{type = "item", name = shared.vent_mode_marker[mode], amount = 1}}
+  }
+end
+
 data:extend(recipes)

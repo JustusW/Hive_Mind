@@ -28,7 +28,11 @@ local prototypes =
     type = "item",
     name = shared.items.hive,
     localised_name = {"item-name." .. shared.items.hive},
-    localised_description = build_cost_description(0),
+    -- Not the generic cost line: the Hive item carries the full commitment
+    -- warning + placement guidance (locale [item-description] hm-hive).
+    -- The previous build_cost_description(0) override left that text dead
+    -- and the player uninformed before their one permanent placement.
+    localised_description = {"item-description." .. shared.items.hive},
     icon = space_age_assets.gleba_spawner_icon,
     icon_size = space_age_assets.icon_size,
     subgroup = "defensive-structure",
@@ -164,6 +168,33 @@ for tier_index, tier in pairs(shared.worm_tiers) do
     order = ("z[hive]-f[worm-%d-%s]"):format(tier_index, tier),
     place_result = w.ghost,
     stack_size = 10
+  }
+end
+
+-- Pheromone Vent mode markers (small / default / large). Crafting one
+-- consumes the item (Vent.on_mode_crafted) and retunes the closest vent on
+-- the player's network. The items only exist because recipes need results.
+local vent_mode_tints =
+{
+  small   = {r = 0.90, g = 0.45, b = 0.45, a = 1},
+  default = {r = 0.85, g = 0.10, b = 0.10, a = 1},
+  large   = {r = 0.55, g = 0.03, b = 0.03, a = 1}
+}
+for _, mode in pairs(shared.vent_modes) do
+  prototypes[#prototypes + 1] =
+  {
+    type = "item",
+    name = shared.vent_mode_marker[mode],
+    localised_name = {"item-name." .. shared.vent_mode_marker[mode]},
+    localised_description = {"item-description." .. shared.vent_mode_marker[mode]},
+    icons = {{
+      icon = space_age_assets.gleba_spawner_small_icon,
+      icon_size = space_age_assets.icon_size,
+      tint = vent_mode_tints[mode]
+    }},
+    subgroup = "production-machine",
+    order = "z[hive]-d[pheromone-vent-mode-" .. mode .. "]",
+    stack_size = 1
   }
 end
 

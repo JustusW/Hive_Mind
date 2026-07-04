@@ -257,12 +257,21 @@ local function dispatch(s, burst)
     if in_radius then
       for _, unit in pairs(in_radius) do
         if unit.valid and unit.name ~= shared.entities.hive_worker then
-          group.add_member(unit)
-          member_count = member_count + 1
+          -- add_member raises if the unit already belongs to another script
+          -- group (e.g. a vent gathering nearby); one contested unit must
+          -- not abort the dispatch. Raw pcall — the success bit feeds the
+          -- member count.
+          local ok = pcall(group.add_member, unit)
+          if ok then member_count = member_count + 1 end
         end
       end
     end
-    group.start_moving()
+    -- Autonomous hand-off, same rationale as Vent.dispatch: the requirement
+    -- is "they form an autonomous attack group and disperse — the engine
+    -- routes them onward". set_autonomous is that API; start_moving() alone
+    -- only executes an existing command, which this group doesn't have.
+    local autonomous = pcall(group.set_autonomous)
+    if not autonomous then group.start_moving() end
     Telemetry.bump_op("dispatch")
   end
 

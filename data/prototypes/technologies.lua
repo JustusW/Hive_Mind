@@ -122,7 +122,13 @@ techs[#techs + 1] =
   icon_size = 256,
   order = "z[hive]-f[pheromone-vent]",
   prerequisites = {shared.technologies.worms_small},
-  effects = {unlock(shared.recipes.pheromone_vent)},
+  effects =
+  {
+    unlock(shared.recipes.pheromone_vent),
+    unlock(shared.vent_mode_marker.small),
+    unlock(shared.vent_mode_marker.default),
+    unlock(shared.vent_mode_marker.large)
+  },
   enabled = false,
   unit =
   {

@@ -145,6 +145,41 @@ local function fulfill_ghost(ghost, player_index)
     if p then p.print(msg) end
   end
 
+  -- Pheromone Vent ghosts (0.12.0): the vent is free and buildable anywhere,
+  -- so the generic pipeline below is wrong on every axis — the recipe-derived
+  -- cost falls through to fallback_build_cost (charging 100 for a free
+  -- building), Cost.consume demands a covering network ("no_hive" outside the
+  -- build zone), and the worker materialisation re-enters on_built with
+  -- player_index = nil, losing the placer that vent network membership
+  -- resolves through. Materialise instantly instead: tech gate + obstruction
+  -- guard, then create the real vent registered with the true placer.
+  -- See design.md → Pheromone vent.
+  if ghost_name == shared.entities.pheromone_vent then
+    local vent_tech = ghost.force.technologies[shared.technologies.pheromone_vent]
+    if not (vent_tech and vent_tech.researched) then
+      notify({"message.hm-tech-required"})
+      ghost.destroy()
+      return
+    end
+    if placement_obstructed(ghost) then
+      notify({"message.hm-placement-obstructed"})
+      ghost.destroy()
+      return
+    end
+    local surface  = ghost.surface
+    local position = {x = ghost.position.x, y = ghost.position.y}
+    local force    = ghost.force
+    ghost.destroy()
+    local vent = surface.create_entity{
+      name        = shared.entities.pheromone_vent,
+      position    = position,
+      force       = force,
+      raise_built = false
+    }
+    if vent and vent.valid then Vent.on_built(vent, player_index) end
+    return
+  end
+
   -- Tech gating for hive-tier structures.
   local required_tech = tech_for_ghost(ghost_name)
   if required_tech then

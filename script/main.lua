@@ -27,6 +27,7 @@ local Debug     = require("script.debug")
 local Telemetry = require("script.telemetry")
 local Scan      = require("script.scan")
 local Pheromone = require("script.pheromone")
+local Vent      = require("script.vent")
 local Anchor    = require("script.anchor")
 local Promote   = require("script.promote")
 local Reconcile = require("script.reconcile")
@@ -281,6 +282,7 @@ script.on_event(e.on_player_armor_inventory_changed,
 local function on_crafted_dispatch(event)
   Pheromone.on_crafted(event)
   Promote.on_crafted(event)
+  Vent.on_mode_crafted(event)
 end
 script.on_event(e.on_player_crafted_item, timed("on_crafted", on_crafted_dispatch))
 

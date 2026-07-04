@@ -308,8 +308,21 @@ shared.pheromone_vent =
   -- radius 5). Set to 6 so biters that stopped at the outer ring of their
   -- walk command still register as arrived; otherwise gather_count never
   -- crosses attack_group_size and the vent never dispatches.
-  arrival_radius = 6
+  arrival_radius = 6,
+  -- Tile radius around the crafting player searched for the target vent
+  -- when a vent-mode marker is crafted (mirrors shared.promotion.search_radius).
+  mode_search_radius = 20
 }
+
+-- Pheromone Vent mode markers (0.12.0). Crafting one consumes the marker and
+-- retunes the closest vent on the player's network (Vent.on_mode_crafted).
+-- Names and mechanics follow the original 0.9.0 plan ("Mode markers deferred
+-- to a follow-up" — this is the follow-up).
+shared.vent_modes = {"small", "default", "large"}
+shared.vent_mode_marker = {}
+for _, mode in pairs(shared.vent_modes) do
+  shared.vent_mode_marker[mode] = "hm-pheromone-mode-" .. mode
+end
 
 -- Hive Supremacy: damage applied to non-hive entities standing on creep,
 -- once researched. Lifetimes in seconds (the scan runs every
