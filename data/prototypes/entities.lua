@@ -222,6 +222,19 @@ pheromone_vent.recharge_minimum      = "1MJ"
 pheromone_vent.icon                  = space_age_assets.gleba_spawner_small_icon
 pheromone_vent.icon_size             = space_age_assets.icon_size
 pheromone_vent.icons                 = nil
+-- Walk-through. The vent's whole job is to be stood on: biters disgorged
+-- from the nearest hive walk in and gather inside its ring until a batch is
+-- ready. With the inherited roboport collision box they were shouldered out
+-- of that ring instead, and a batch could sit forever a tile short. An empty
+-- layer list collides with nothing, so units path straight over it — which
+-- also suits a building that is free and placeable anywhere.
+pheromone_vent.collision_mask        = {layers = {}}
+-- Boxes matched to the rendered small gleba-spawner rather than the 4x4
+-- roboport footprint, same treatment the hive node gets above. The
+-- selection box matters more than usual now: an oversized one over a
+-- walk-through entity swallows clicks meant for the biters standing on it.
+pheromone_vent.collision_box         = hive_node_collision
+pheromone_vent.selection_box         = hive_node_selection
 hide_sprite(pheromone_vent.base)
 hide_sprite(pheromone_vent.base_patch)
 hide_sprite(pheromone_vent.door_animation_up)

@@ -11,8 +11,9 @@ local Force     = require("script.force")
 local Hive      = require("script.hive")
 local Network   = require("script.network")
 local Telemetry = require("script.telemetry")
-local Vent      = require("script.vent")
 local Pheromone = require("script.pheromone")
+local Units     = require("script.units")
+local Disgorge  = require("script.disgorge")
 
 local M = {}
 
@@ -110,53 +111,14 @@ local function resolve_bursts_by_network(s)
   return result
 end
 
--- `cap` (optional) bounds total creatures released across all stacks.
--- When passed, the function stops as soon as the cap is reached and
--- returns; remaining stacks stay untouched in the chest. The 0.9.20 lag
--- spike was caused by this loop calling find_non_colliding_position
--- thousands of times when a stocked-up player hit Release Pheromones.
-local function disgorge_hive_units(hive, target_position, hive_force, cap)
-  -- Read from the network's primary chest, not the per-hive chest. All
-  -- absorbed creatures live in one place at the network level (see
-  -- Network.primary_chest); reading the local chest would miss everything
-  -- on a non-primary hive (typically the case for promoted hives).
-  local chest = Network.primary_chest(hive)
-  if not (chest and target_position and hive_force) then return end
-  local inv = chest.get_inventory(defines.inventory.chest)
-  if not inv then return end
+-- ── Group membership ─────────────────────────────────────────────────────────
+-- See script/units.lua: parent_group_of reads LuaCommandable.parent_group,
+-- in_dispatched_group is the hive-force "one of our marching groups" test
+-- that recruiters, absorbers, and the vent all share.
 
-  local total_spawned = 0
-  for i = 1, #inv do
-    if cap and total_spawned >= cap then break end
-    local stack = inv[i]
-    if stack and stack.valid_for_read then
-      local item_name = stack.name
-      local unit_name = shared.creature_unit_name(item_name)
-      if unit_name and prototypes.entity[unit_name] then
-        local count = stack.count
-        if cap then count = math.min(count, cap - total_spawned) end
-        local spawned = 0
-        for _ = 1, count do
-          local pos = hive.surface.find_non_colliding_position(unit_name, hive.position, 12, 0.5)
-          if pos then
-            local unit = hive.surface.create_entity{
-              name = unit_name,
-              position = pos,
-              force = hive_force,
-              raise_built = false
-            }
-            if unit and unit.valid then
-              spawned = spawned + 1
-              total_spawned = total_spawned + 1
-              command_unit_to_position(unit, target_position)
-            end
-          end
-        end
-        if spawned > 0 then inv.remove{name = item_name, count = spawned} end
-      end
-    end
-  end
-end
+local parent_group_of = Units.parent_group_of
+-- Why a hive-force unit must be left alone: "group" | "soldier" | nil.
+local protection      = Units.protection
 
 -- ── Absorption ───────────────────────────────────────────────────────────────
 
@@ -178,7 +140,9 @@ function M.absorb_at_hive(entity)
   for _, unit in pairs(units) do
     if unit.valid
        and (unit.force == enemy_force or unit.force == hive_force)
-       and M.is_for_role(unit, shared.creature_roles.store) then
+       and M.is_for_role(unit, shared.creature_roles.store)
+       -- Soldiers and live group members are not food (script/units.lua).
+       and not protection(unit, hive_force) then
       -- Defensive: only absorb units that actually have a registered
       -- creature item. Without this guard, a unit type with no matching
       -- hm-creature-* item raises a non-recoverable engine error inside
@@ -215,7 +179,9 @@ function M.absorb_at_node(node, ctx)
   for _, unit in pairs(units) do
     if unit.valid
        and (unit.force == enemy_force or unit.force == hive_force)
-       and M.is_for_role(unit, shared.creature_roles.store) then
+       and M.is_for_role(unit, shared.creature_roles.store)
+       -- Soldiers and live group members are not food (script/units.lua).
+       and not protection(unit, hive_force) then
       local item_name = shared.creature_item_name(unit.name)
       if prototypes.item[item_name] then
         unit.destroy({raise_destroy = true})
@@ -279,18 +245,87 @@ function M.cached_nearest_hive(node, hives)
   return h
 end
 
--- True if `unit` is currently part of an engine attack group (pollution-
--- driven). These bypass the trickle bucket — recruiting them feels
--- proportional to the player's pollution emission.
---
--- Earlier 0.9.x tried commandable.unit_group / commandable.group, both of
--- which throw "doesn't contain key" on the running engine for every unit
--- (verified via 0.9.3 telemetry: ag_err > 800/sec, ag_ug + ag_g = 0). Until
--- we find a working property name in this engine version, the bypass is a
--- no-op — every biter routes through the trickle.
+-- True if an enemy-force `unit` is currently part of an engine attack group
+-- (pollution-driven). These bypass the trickle bucket — recruiting them
+-- feels proportional to the player's pollution emission. Backed by
+-- parent_group_of; the probe counters show up on the [recruit] line.
 local function is_attack_group_member(unit)
-  Telemetry.bump_probe("ag_miss")
-  return false
+  local group = parent_group_of(unit)
+  Telemetry.bump_probe(group and "ag_hit" or "ag_miss")
+  return group ~= nil
+end
+
+-- Recruit-box union scaled by the Attraction Reach factor. `network.bbox`
+-- is the unscaled construction union — network identity must not move
+-- with research — but the trickle counts nests inside the *recruit* reach,
+-- which the tech extends. Before 0.12.1 the count read the unscaled box,
+-- so Reach levels widened the pull circle without adding a single nest to
+-- the income; the tech looked like it did nothing. Computed from the
+-- members each refresh: cheap, and it needs no cache invalidation when a
+-- Reach level completes.
+local function recruit_bbox(network, factor)
+  if not factor or factor == 1 then return network.bbox end
+  local x_min, y_min, x_max, y_max
+  for _, m in ipairs(network.members or {}) do
+    local e = m.entity
+    if e and e.valid then
+      local px, py = e.position.x, e.position.y
+      local r = (m.range or 0) * factor
+      if not x_min then
+        x_min, y_min, x_max, y_max = px - r, py - r, px + r, py + r
+      else
+        if px - r < x_min then x_min = px - r end
+        if py - r < y_min then y_min = py - r end
+        if px + r > x_max then x_max = px + r end
+        if py + r > y_max then y_max = py + r end
+      end
+    end
+  end
+  if not x_min then return network.bbox end
+  return {{x_min, y_min}, {x_max, y_max}}
+end
+
+-- Number of nests that actually feed this network: spawners inside SOME
+-- member's own reach box, not merely inside the network's enclosing
+-- rectangle.
+--
+-- `network.bbox` (and the scaled union above) is one axis-aligned rectangle
+-- spanning min→max over every member. For a sprawling network — 60 members
+-- chained across the map — that rectangle covers enormous territory no hive
+-- or node comes near, and every wild nest in the gaps was counted as income.
+-- A field save reported `spawners=136`, R=6.8/s (~400 biters/minute) from a
+-- network whose members could not possibly reach that many nests. The
+-- requirements are explicit ("wild nests inside a Hive's or Node's box"), so
+-- the rectangle is only a query hint; membership is decided per member.
+--
+-- One engine call over the union, then a Chebyshev containment test per
+-- spawner against each member — the same test Network.covers uses, so the
+-- count matches the boxes the player sees charted. O(spawners × members) in
+-- Lua once per network per refresh; a few thousand comparisons a second at
+-- the scale above, against an engine query that was happening anyway.
+local function count_nests(network, factor, surface)
+  local found = surface.find_entities_filtered{
+    area = recruit_bbox(network, factor),
+    type = "unit-spawner"
+  }
+  if not found or #found == 0 then return 0 end
+  local members, total = network.members or {}, 0
+  for _, spawner in ipairs(found) do
+    local p = spawner.position
+    for _, m in ipairs(members) do
+      local e = m.entity
+      if e and e.valid then
+        local r = (m.range or 0) * (factor or 1)
+        local dx = e.position.x - p.x
+        local dy = e.position.y - p.y
+        if (dx < 0 and -dx or dx) <= r and (dy < 0 and -dy or dy) <= r then
+          total = total + 1
+          break
+        end
+      end
+    end
+  end
+  return total
 end
 
 -- Resolve and refresh the recruit bucket for the network containing
@@ -320,13 +355,11 @@ local function bucket_for_member(member, ctx)
   end
 
   -- Refresh spawner count when we're processing the network's anchor
-  -- (smallest unit_number). One unit-spawner scan over the bbox union per
-  -- network per refresh cycle — cheap relative to per-member scans.
+  -- (smallest unit_number). One unit-spawner scan over the reach-scaled
+  -- bbox union per network per refresh cycle — cheap relative to
+  -- per-member scans.
   if member.unit_number == network.key and network.bbox then
-    bucket.spawner_count = #member.surface.find_entities_filtered{
-      area = network.bbox,
-      type = "unit-spawner"
-    }
+    bucket.spawner_count = count_nests(network, ctx.factor, member.surface)
     bucket.spawner_count_tick = ctx.tick
   end
 
@@ -352,8 +385,17 @@ end
 --      recruiter's network. Per-player + per-network scoped — a burst from
 --      player A does not divert biters being recruited in player B's
 --      network. See design.md "Player pheromone burst".
---   2. Closest non-full pheromone vent on `network` to the unit.
---   3. The recruiter's default `target` (the recruiter itself or a fallback).
+--   2. The recruiter's default `target` (the recruiter itself or a fallback).
+--
+-- Pheromone vents are deliberately NOT a destination here (0.12.1). They
+-- used to be: any freshly recruited biter was handed to the nearest non-full
+-- vent on its network. That made vents feed off wild spawners instead of the
+-- hive — war cost the pool nothing, the creatures visibly came from nests
+-- rather than from the hive, and a handful of vents intercepted nearly the
+-- whole recruitment stream, so little was ever absorbed. Vents now pull the
+-- bodies they need out of storage instead (vent.lua → feed_from_storage), so
+-- a recruit's only destination is a hive or node, and attacking is paid for
+-- out of the same stock that pays for building.
 local function resolve_destination(unit, default_target, ctx, network)
   if ctx.bursts_by_network and network and network.key then
     local burst = ctx.bursts_by_network[network.key]
@@ -362,8 +404,6 @@ local function resolve_destination(unit, default_target, ctx, network)
       return {position = burst.position}
     end
   end
-  local vent = Vent.closest_non_full_for_unit(unit, network)
-  if vent then return {entity = vent} end
   return default_target
 end
 
@@ -372,12 +412,69 @@ end
 -- via go_to_location with radius 5) or a position table {position = {...}}
 -- (walked to via go_to_location with radius 1, used for pheromone players).
 --
--- 0.9.0: per-candidate gate. Attack-group members bypass; else require a
--- token from the network's bucket. Per-candidate destination resolution
--- considers pheromone vents on the recruiter's network.
+-- The unit's current command table, or nil when it has none / is idling.
+-- A finished go_to_location leaves the unit with no command (or a wander),
+-- which is the "standing around" state we want to detect. pcall'd like
+-- parent_group_of: per-candidate hot path, must degrade to "unknown".
+local IDLE_COMMAND = {
+  [defines.command.wander] = true,
+  [defines.command.stop]   = true
+}
+local function current_command(unit)
+  local commandable = unit.commandable
+  if not commandable then return nil end
+  local ok, cmd = pcall(function() return commandable.command end)
+  if not ok or not cmd or IDLE_COMMAND[cmd.type] then return nil end
+  return cmd
+end
+
+-- Squared distance from `unit` to a target ({entity=} or {position=}).
+local function target_dist2(unit, target)
+  local p = target.position or (target.entity and target.entity.valid and target.entity.position)
+  if not p then return math.huge end
+  local dx = unit.position.x - p.x
+  local dy = unit.position.y - p.y
+  return dx * dx + dy * dy
+end
+
+-- True if `cmd` (a Command table) already walks the unit to `target`.
+local function heading_to(cmd, target)
+  if not (cmd and cmd.destination) then return false end
+  local p = target.position or (target.entity and target.entity.valid and target.entity.position)
+  if not p then return false end
+  local dx = cmd.destination.x - p.x
+  local dy = cmd.destination.y - p.y
+  return dx * dx + dy * dy <= 4
+end
+
+-- Per-candidate gate (0.9.0, reworked 0.12.1). Outcomes, in order:
+--   held     — one of ours already marching in a dispatched attack group
+--              (vent / burst). Untouched: no token, no command. Re-commanding
+--              it would pull it out of its group; see in_dispatched_group.
+--   settled  — one of ours, not grouped, and either already walking
+--              somewhere hive-side or already standing at its target.
+--              Left alone. The first 0.12.1 build re-commanded every own
+--              unit on every scan pass: 4,340 set_command calls per second
+--              in the field, each of which restarts the unit's path, so
+--              nothing ever moved and the flooded pathfinder starved the
+--              hive workers too ("can't build, everything is frozen").
+--   own      — one of ours, not grouped, idle (no command) or in need of a
+--              redirect because a burst / non-full vent now claims it.
+--              Re-commanded without a token — that was paid on the original
+--              flip — but under a per-pass budget (recruit.own_commands_per_pass)
+--              so a crowd of thousands drains at a pathfinder-friendly rate.
+--   deferred — own unit that would have been commanded, but the budget for
+--              this pass is spent. Picked up on a later pass.
+--   group    — enemy-force member of an engine attack group. Bypasses the
+--              bucket (pollution-driven recruitment, requirements →
+--              Recruitment) unless shared.recruit.gate_attack_groups is set.
+--   trickle  — any other enemy-force unit: costs one token, or is skipped.
+-- Per-candidate destination resolution considers pheromone vents on the
+-- recruiter's network.
 local function recruit_around(recruiter, radius, default_target, ctx, bucket, network)
   local enemy_force = ctx.enemy_force
   local hive_force  = ctx.hive_force
+  local own_budget  = shared.recruit.own_commands_per_pass or 40
   Telemetry.bump_op("find")
   local units = recruiter.surface.find_entities_filtered{
     position = recruiter.position, radius = radius, type = "unit"
@@ -386,25 +483,51 @@ local function recruit_around(recruiter, radius, default_target, ctx, bucket, ne
     if unit.valid
        and (unit.force == enemy_force or unit.force == hive_force)
        and M.is_for_role(unit, shared.creature_roles.attract) then
-      local bypass = (not shared.recruit.gate_attack_groups)
-                     and is_attack_group_member(unit)
-      local recruit = bypass
-      if not bypass and bucket and bucket.tokens >= 1 then
+      local kind, target
+      if unit.force == hive_force then
+        -- "group" = marching in a live group; "soldier" = dispatched to war,
+        -- whose group the engine may already have torn down. Both are off
+        -- limits to recruiters and absorbers alike (script/units.lua).
+        local why = protection(unit, hive_force)
+        if why then
+          kind = (why == "group") and "held" or "soldier"
+        else
+          target = resolve_destination(unit, default_target, ctx, network)
+          local diverted = target ~= default_target
+          local cmd      = current_command(unit)
+          if target_dist2(unit, target) <= 25 then
+            kind = "settled"                       -- already there
+          elseif cmd and (not diverted or heading_to(cmd, target)) then
+            kind = "settled"                       -- already walking hive-side
+          elseif own_budget <= 0 then
+            kind = "deferred"
+          else
+            own_budget = own_budget - 1
+            kind = "own"
+          end
+        end
+      elseif (not shared.recruit.gate_attack_groups) and is_attack_group_member(unit) then
+        kind = "group"
+      elseif bucket and bucket.tokens >= 1 then
         bucket.tokens = bucket.tokens - 1
-        recruit = true
+        kind = "trickle"
       end
-      if recruit then
+
+      if kind == nil then
+        Telemetry.bump_recruit("skipped")
+      elseif kind == "held" or kind == "soldier"
+          or kind == "settled" or kind == "deferred" then
+        Telemetry.bump_recruit(kind)
+      else
         if unit.force == enemy_force then unit.force = hive_force end
-        local target = resolve_destination(unit, default_target, ctx, network)
+        target = target or resolve_destination(unit, default_target, ctx, network)
         if target.position then
           command_unit_to_position(unit, target.position)
         else
           command_unit_to_entity(unit, target.entity)
         end
-        Telemetry.bump_recruit(bypass and "group" or "trickle")
+        Telemetry.bump_recruit(kind)
         Telemetry.bump_op("recruit")
-      else
-        Telemetry.bump_recruit("skipped")
       end
     end
   end
@@ -464,10 +587,13 @@ function M.recruit_at_member(entity, kind, ctx)
       local factor  = (shared.pheromone_burst and shared.pheromone_burst.disgorge_cap_factor) or 3
       local cap     = math.max(1, math.floor(target * factor + 0.5))
       -- Scope to the network's own hives, not Hive.all() on the surface.
+      -- Disgorge.release flags each released creature a soldier, so the
+      -- hive that just spat them out cannot absorb them again on the next
+      -- scan pass — the burst equivalent of the vent feed.
       for _, hive in pairs(network.hives or {}) do
         if hive and hive.valid and hive.surface
            and hive.surface.index == burst.surface_index then
-          disgorge_hive_units(hive, burst.position, ctx.hive_force, cap)
+          Disgorge.release(hive, burst.position, cap, ctx.hive_force, "attack")
         end
       end
     end

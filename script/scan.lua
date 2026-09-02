@@ -102,63 +102,83 @@ function M.tick(tick)
   -- and the three new buckets sum to roughly scan minus the inner work.
   local members = Telemetry.measure("scan.members", all_members)
   local N = #members
-  if N == 0 then return end
+  local s = State.get()
 
   local T = shared.intervals.scan
   if T <= 0 then T = 1 end
-  local per_tick = math.ceil(N / T)
 
-  local s = State.get()
+  -- Fractional work-spread (0.12.1), same fix as Vent.tick — see the long
+  -- note there. `ceil(N / T)` rounds up to 1 for every N < T while the
+  -- cursor advances a whole member per tick, so a network smaller than the
+  -- cadence completed its rotation in N ticks rather than T: a 20-member
+  -- network recruited and absorbed three times as often as designed, which
+  -- silently tripled its effective trickle throughput. Networks at or above
+  -- T members were correct, which is why this hid for so long.
+  local per_tick = 0
+  if N > 0 then
+    s.scan_accum = (s.scan_accum or 0) + N / T
+    per_tick = math.floor(s.scan_accum)
+    s.scan_accum = s.scan_accum - per_tick
+  end
+
   s.scan_cursor = s.scan_cursor or 0
 
-  local ctx = Telemetry.measure("scan.setup", Creatures.recruit_setup_tick)
-  if not ctx then return end
+  -- The member pass is skipped on ticks the accumulator does not fill, and
+  -- when there are no members or no forces yet. The vent pass at the bottom
+  -- must still run in every one of those cases: it keys off its own
+  -- accumulator, and an early return here used to strand it (a network in
+  -- the middle of a collapse has no members but may still own vents).
+  local ctx = per_tick > 0 and N > 0
+    and Telemetry.measure("scan.setup", Creatures.recruit_setup_tick) or nil
 
-  -- Per-network absorb pause: only members whose network has an active
-  -- burst skip absorption (so disgorged units aren't re-eaten). Other
-  -- networks keep absorbing normally — the global absorb_paused of the
-  -- pre-MP build was an over-broad freeze.
-  local bursts_by_network = ctx.bursts_by_network
+  if ctx then
+    -- Per-network absorb pause: only members whose network has an active
+    -- burst skip absorption (so disgorged units aren't re-eaten). Other
+    -- networks keep absorbing normally — the global absorb_paused of the
+    -- pre-MP build was an over-broad freeze.
+    local bursts_by_network = ctx.bursts_by_network
 
-  Telemetry.measure("scan.loop", function()
-    for i = 0, per_tick - 1 do
-      local idx = (s.scan_cursor + i) % N + 1
-      local m = members[idx]
-      if m and m.entity and m.entity.valid then
-        local skip_for_construction = false
-        if m.kind == "hive" then
-          local record = Hive.get_storage(m.entity)
-          if Anchor.is_building(record) then skip_for_construction = true end
-        end
+    Telemetry.measure("scan.loop", function()
+      for i = 0, per_tick - 1 do
+        local idx = (s.scan_cursor + i) % N + 1
+        local m = members[idx]
+        if m and m.entity and m.entity.valid then
+          local skip_for_construction = false
+          if m.kind == "hive" then
+            local record = Hive.get_storage(m.entity)
+            if Anchor.is_building(record) then skip_for_construction = true end
+          end
 
-        if not skip_for_construction then
-          Telemetry.bump_scanned(1)
-          Telemetry.measure("recruit", function()
-            Creatures.recruit_at_member(m.entity, m.kind, ctx)
-          end)
-          local network = Network.cached_for_member(m.entity)
-          local paused = network and network.key
-                         and bursts_by_network
-                         and bursts_by_network[network.key] ~= nil
-          if not paused then
-            if m.kind == "hive" then
-              Telemetry.measure("absorb", function()
-                Creatures.absorb_at_hive(m.entity)
-              end)
-            elseif m.kind == "hive_node" then
-              Telemetry.measure("absorb", function()
-                Creatures.absorb_at_node(m.entity, ctx)
-              end)
+          if not skip_for_construction then
+            Telemetry.bump_scanned(1)
+            Telemetry.measure("recruit", function()
+              Creatures.recruit_at_member(m.entity, m.kind, ctx)
+            end)
+            local network = Network.cached_for_member(m.entity)
+            local paused = network and network.key
+                           and bursts_by_network
+                           and bursts_by_network[network.key] ~= nil
+            if not paused then
+              if m.kind == "hive" then
+                Telemetry.measure("absorb", function()
+                  Creatures.absorb_at_hive(m.entity)
+                end)
+              elseif m.kind == "hive_node" then
+                Telemetry.measure("absorb", function()
+                  Creatures.absorb_at_node(m.entity, ctx)
+                end)
+              end
             end
           end
         end
       end
-    end
-  end)
+    end)
 
-  s.scan_cursor = (s.scan_cursor + per_tick) % N
+    s.scan_cursor = (s.scan_cursor + per_tick) % N
+  end
 
-  -- Pheromone-vent arrival scan rides the same scan cadence and work-spread.
+  -- Pheromone-vent arrival scan rides the same cadence with its own
+  -- fractional accumulator. Deliberately outside the member-pass guard.
   Telemetry.measure("recruit", function() Vent.tick(tick) end)
 end
 

@@ -1,4 +1,24 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.12.1
+Date: 2026-09-02
+  Major:
+    - Pheromone Vents are fed by the hive, not by the wilderness. A vent short of a batch now asks the nearest hive of its network to disgorge stored creatures: they spawn at that hive and walk to the vent, so the swarm visibly pours out of the hive and every attack is paid for out of the same stock that pays for buildings and science. An empty pool means no attacks. Vents previously intercepted freshly recruited wild biters on their way to be absorbed, which made war free, made the creatures appear to come from nests rather than from the hive, and let a handful of vents swallow nearly the whole recruitment stream before anything reached storage. A vent will not order a second batch while the first is still walking in.
+  Bugfixes:
+    - Biters sent to war are no longer eaten by their own hive. The engine tears a script attack group down within seconds of dispatch - measured on 2.0.77, it reaches the finished state about three seconds after start_moving and the group is destroyed a few seconds later - and releases its members where they stand. For a vent sitting inside the network's own recruit boxes that meant the nearest hive or node absorbed the whole group immediately. Dispatched creatures are now flagged as soldiers, immune to absorption and to being walked home for 15 minutes, however soon their group evaporates.
+    - Biters no longer pile up around a Pheromone Vent forever. The gathered count is recomputed on every scan from the units actually standing in the vent's ring, replacing the arrival id-lists that permanently excluded any biter which had once been counted - the cause of a vent reading 10/10 with several hundred creatures idling around it.
+    - A vent dispatches exactly its attack-group size. It previously conscripted every eligible unit in its radius, so the mode markers and the Attack Group Size tech had no bearing on how large a wave actually left.
+    - Attraction Reach finally does something. Each level widened the pull radius, but the trickle rate was measured over the unscaled box, so no newly reached nest ever contributed income. Income is now counted over the reach-scaled boxes.
+    - Recruitment income counted nests inside the network's enclosing rectangle instead of inside any hive's or node's own box. On a network of sixty members strung across the map that rectangle covers enormous ground nothing can reach, and every wild nest in the gaps was paying income.
+    - Biters the hive already owns no longer cost a trickle token, and are no longer re-commanded, every time a hive or node rescans them. The token was paid when they were first recruited; charging again on every pass drained the network's income into creatures it already owned, and reissuing the walk command restarted their path.
+    - Pollution-driven recruitment works for the first time. Biters the engine has attached to an attack group are meant to bypass the trickle bucket, but the 0.9.x probes read commandable.unit_group and commandable.group, neither of which exists on this engine. The Factorio 2.0 property is LuaCommandable.parent_group.
+    - The unified scan and the vent scan ran far more often than their one-second cadence whenever the population was smaller than the cadence. ceil(N / T) returns 1 for every N below T while the cursor advances a whole entry per tick, so a nine-vent network rescanned each vent every nine ticks, and a twenty-member network recruited and absorbed three times as often as designed. Both now spread work with a fractional accumulator.
+    - Creatures disgorged by a Release Pheromones burst could be re-absorbed by the very hive that had just released them.
+    - Pheromone Vents no longer block movement. They inherited the roboport's 4x4 collision box, so gathering biters were shouldered out of the ring the vent counts them in and a batch could sit one short indefinitely. Collision and selection boxes now match the rendered sprite.
+  Changes:
+    - New script/units.lua (unit-group membership and the soldier registry) and script/disgorge.lua (the shared path that turns stored creatures back into living units, used by both the vent feed and the player burst).
+    - The [recruit] telemetry line reports the new per-candidate outcomes - own, held, soldier, settled, deferred - and the attack-group probes are now ag_hit / ag_miss / ag_err.
+    - requirements.md and design.md rewritten around the storage-fed vent. The former rules that a vent "diverts the network's incoming biter stream to itself" and that its trade-off is "opportunity cost" described behaviour the mod is no longer meant to have.
+---------------------------------------------------------------------------------------------------
 Version: 0.12.0
 Date: 2026-07-04
   Major:

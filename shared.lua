@@ -218,8 +218,25 @@ shared.recruit =
   bucket_cap_factor = 10,
   -- When true, attack-group biters also consume tokens. Default false:
   -- pollution-driven biters bypass the throttle.
-  gate_attack_groups = false
+  gate_attack_groups = false,
+  -- Max set_command calls per recruiter per scan pass for units the hive
+  -- already owns (idle stragglers being sent home, redirects to a vent or
+  -- burst). Units already walking somewhere hive-side are never
+  -- re-commanded. Every command is a pathfinder request; the unbudgeted
+  -- first 0.12.1 build issued ~4,300/s on a crowded save and froze every
+  -- unit on the map. 40 per recruiter per second drains a crowd of
+  -- thousands in a few minutes without starving the workers' paths.
+  own_commands_per_pass = 40
 }
+
+-- How long a biter dispatched to war by a pheromone vent or burst stays a
+-- "soldier": never absorbed, never walked home by a recruiter. The engine
+-- disbands an attack group within seconds of dispatch (measured on 2.0.77),
+-- so live group membership protects a unit for far too short a window — the
+-- released members were being eaten by the nearest hive on the next scan.
+-- See script/units.lua. 15 minutes is long enough to reach any reasonable
+-- target and die trying; expired entries are pruned on the reconcile tick.
+shared.soldier_ttl_ticks = 15 * 60 * 60
 
 -- Anchor placement tunables. Construction time gives the player a window to
 -- mine the in-progress hive and refund the item if they picked the wrong
@@ -302,13 +319,34 @@ shared.pheromone_vent =
   tech_increment = 2,
   -- Per-vent mode multiplier on the tech-adjusted base size.
   mode_factor    = { small = 0.5, default = 1.0, large = 2.0 },
-  -- Tile radius around a vent in which biters count as "arrived". Must be
-  -- >= the radius the go_to_location command uses to mark biters as having
-  -- arrived at the vent (script/creatures.lua command_unit_to_entity uses
-  -- radius 5). Set to 6 so biters that stopped at the outer ring of their
-  -- walk command still register as arrived; otherwise gather_count never
-  -- crosses attack_group_size and the vent never dispatches.
-  arrival_radius = 6,
+  -- Tile radius of the vent's gather ring: every groupless hive-force unit
+  -- inside it counts toward the batch and is eligible for the next one.
+  -- Must be >= the go_to_location radius biters walk in with (5, see
+  -- script/creatures.lua command_unit_to_entity) or arrivals never
+  -- register. Widened from 6 to 8 in 0.12.1 so a knot of biters parked at
+  -- its own edge still counts; a 16-tile ring was tried first and reached
+  -- far enough to scoop up biters merely walking past toward a nearby hive.
+  arrival_radius = 8,
+  -- A dispatch sends exactly attack_group_size_for(vent) biters — the batch
+  -- size the mode markers and the Attack Group Size tech exist to tune. An
+  -- interim 0.12.1 build sent the whole standing crowd (capped at 200) every
+  -- cooldown, which on a nine-vent network was ~360 biters a second marching
+  -- on the engineer. Surplus standing at a vent waits for the next wave.
+  --
+  -- Unless the crowd passes this multiple of the batch size, at which point
+  -- the excess is walked home to be absorbed. Without the valve a vent fed
+  -- faster than it fires grows an unbounded standing crowd.
+  release_surplus_factor = 3,
+  -- A vent will not order more creatures out of storage while a previous
+  -- request is still walking in. This is how long it waits before writing
+  -- that request off — a walker blocked by terrain, or spawned at a hive
+  -- across a lake, must not stall the vent forever. Long enough for a
+  -- genuinely distant hive to deliver; shorter and the vent double-orders.
+  feed_timeout_ticks = 60 * 60,
+  -- Upper bound on surplus units walked home per cooldown. Each is a
+  -- pathfinder request; a 300-crowd drains in ~30 s at 50 per 5-second
+  -- cooldown instead of flooding the pathfinder in one tick.
+  max_release_per_wave = 50,
   -- Minimum ticks between dispatches per vent (5 s). Gives a dispatched
   -- group time to path away before the next batch may fire; without it a
   -- slow-to-move group was re-conscripted by the very next scan pass.

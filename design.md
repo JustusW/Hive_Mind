@@ -41,7 +41,7 @@ Implementation choices and engine-level details that the requirements doc delibe
 | `hm-spitter-spawner` | vanilla `spitter-spawner` | Same proxy mechanic via `hm-spitter-spawner-ghost`. |
 | `hm-{tier}-worm` | vanilla `{tier}-worm-turret` | Same proxy mechanic, one ghost per tier. |
 | `hm-pollution-generator` | `hm-pollution-generator` | Debug pollution emitter, free to place. |
-| `hm-pheromone-vent` | `hm-pheromone-vent` | Recoloured hive-node prototype (deep-red tint). Hive force, no creep growth, no recruitment range, no storage, no construction zone. Buildable anywhere; no placement-zone check. Free to place. See "Pheromone vent" section. |
+| `hm-pheromone-vent` | `hm-pheromone-vent` | Recoloured hive-node prototype (deep-red tint). Hive force, no creep growth, no recruitment range, no storage, no construction zone. Buildable anywhere; no placement-zone check. Free to place. **Walk-through**: `collision_mask = {layers = {}}` so gathering biters stand on it instead of being shouldered out of the ring by the inherited roboport box; collision and selection boxes match the rendered small gleba-spawner. See "Pheromone vent" section. |
 
 ## Visual style
 
@@ -149,14 +149,18 @@ Evolution gating is permanent — the `hm-evolution-gate` startup boolean has be
 
 - `state.recruit_buckets[network_key] = { tokens, last_tick, spawner_count, spawner_count_tick }`. Network key = smallest `unit_number` among hive + hive-node entities in the network. Pheromone vents are members of the network (resolved via placer) but do not contribute to the key — they have no recruit range and their lifecycle is tied to the placer's hive.
 - Trickle rate `R = spawner_count × recruit.per_spawner_per_second`.
-  - `spawner_count` = number of `unit-spawner` entities (any force) inside the network's recruit-box union (hive 100×100 + hive-node 50×50 only; pheromone vents contribute zero box).
+  - `spawner_count` = number of `unit-spawner` entities (any force) inside the network's recruit-box union **scaled by the Attraction Reach factor** (hive 100×100 + hive-node 50×50, each half-extent × `reach_factor`; pheromone vents contribute zero box). `recruit_bbox(network, factor)` in `script/creatures.lua` derives the scaled union from `network.members` at refresh time — `network.bbox` itself stays unscaled because network identity must not move with research, and computing from members means no cache invalidation when a Reach level completes. Before 0.12.1 the count read the unscaled `network.bbox`, so Reach levels widened the pull circle without ever adding a nest to the income — the tech was invisible to the player.
   - Refresh on the unified scan tick that owns the network's anchor hive. Cache between refreshes; recompute on `on_configuration_changed`.
 - Refill on each scan tick: `tokens = min(cap, tokens + R × dt)`, `dt = (tick - last_tick) / 60`. `cap = recruit.bucket_cap_factor × R` (= 10 × R with the current default). When `R` changes, `tokens` clamps to the new cap.
-- Per candidate:
-  - `is_group = unit.commandable and unit.commandable.group and unit.commandable.group.valid`.
-  - `is_group` → recruit, no token cost.
-  - else if `tokens >= 1` → decrement, recruit.
-  - else → skip cleanly (no force flip, no command).
+- Per candidate (0.12.1), first match wins:
+  - `grouped = unit.commandable.parent_group ~= nil` — `LuaCommandable.parent_group` is the Factorio 2.0 property ("The unit group this commandable is a member of, if any"). Read through a raw `pcall` in `parent_group_of`; a raise counts `ag_err` and reads as "not grouped". The 0.9.x probes used `commandable.unit_group` / `commandable.group`, which don't exist, so the bypass below was dormant until this rewrite.
+  - hive force AND `grouped` → **held**: no token, no command. This is one of our own dispatched attack groups (vent or burst) marching past. `set_command` on a member replaces its group command (the API documents `add_member` as "the same effect as setting a group command"), so re-commanding peeled members off every group that crossed a hive's or node's recruit circle, walked them to the recruiter, and absorbed them — the field report was "biters get vacuumed into the node infinitely". `absorb_at_hive` / `absorb_at_node` apply the same `in_dispatched_group` guard so a group pathing through the 6-tile absorb ring is not eaten either.
+  - hive force, not grouped, and either within 5 tiles of its resolved destination or already carrying a command (and, if a burst / non-full vent claims it, already heading there) → **settled**: left alone. The first 0.12.1 build re-commanded every own unit on every pass — 4,340 `set_command` calls per second on a crowded save. Each call restarts the unit's path, so nothing on the map moved, and the flooded pathfinder starved the hive workers ("can't build, everything is frozen").
+  - hive force, not grouped, idle or needing a redirect → **own**: re-commanded (to the vent / burst, or home) with no token — the token was paid on the original flip — under a budget of `recruit.own_commands_per_pass` (40) per recruiter per pass. Beyond the budget the unit is **deferred** to a later pass. A crowd of thousands standing outside the 6-tile absorb ring therefore drains at ~40 path requests per second per recruiter instead of all at once. (A `release_excess` wave from a holding vent is capped the same way, `pheromone_vent.max_release_per_wave` = 50 per cooldown.)
+  - enemy force AND `grouped` AND `not recruit.gate_attack_groups` → **group**: recruit, no token cost (pollution-driven bypass).
+  - else if `tokens >= 1` → decrement, **trickle**.
+  - else → **skipped** cleanly (no force flip, no command).
+  - A unit released by the engine when its group finishes is groupless again, so it is re-collected the next time it wanders into a recruit circle — the "come home" behaviour is unchanged.
 - Force flip + command issue stay atomic per unit.
 - Stale keys pruned on `on_configuration_changed`. New networks start at full cap.
 
@@ -165,9 +169,10 @@ Evolution gating is permanent — the `hm-evolution-gate` startup boolean has be
 Priority when picking the destination of a recruited biter:
 
 1. Active player pheromone burst (singleton position; see "Player pheromone burst"). Overrides every other destination on every surface.
-2. Closest pheromone vent **to the recruited unit** on the recruiter's network with `gather_count < attack_group_size_for(vent)`.
-3. Hive (recruiter is a hive, target is the hive).
-4. Hive node fallback (recruiter is a hive node, target is the nearest hive on the surface — nodes have no chest, so absorption only happens at hives).
+2. Hive (recruiter is a hive, target is the hive).
+3. Hive node fallback (recruiter is a hive node, target is the nearest hive on the surface — nodes have no chest, so absorption only happens at hives).
+
+Pheromone vents are **not** in this list (0.12.1). They used to sit at priority 2, taking any freshly recruited biter for which they were the nearest non-full vent on the network. That made a vent feed off wild spawners: war cost the pool nothing, the creatures visibly came from nests instead of from the hive, and on a nine-vent network almost the whole recruitment stream was intercepted before anything could be absorbed. Vents now pull their bodies out of storage instead — see "Pheromone vent → Feeding from storage" — so a recruit's only destination is a hive or node.
 
 ## Player pheromone burst
 
@@ -186,7 +191,7 @@ Bursts are **per-player and network-scoped**. Each player on the hive force can 
 
 ## Pheromone vent
 
-- Tracked: `state.pheromone_vents[unit_number] = { entity, placer_player_index, gather_count, seen_units, mode }`.
+- Tracked: `state.pheromone_vents[unit_number] = { entity, placer_player_index, gather_count, mode, last_dispatch_tick }` (plus the badge render fields). `gather_count` is recomputed live on every scan pass — see "Gathering and dispatch". The 0.12.0 `seen_units` / `dispatched_units` id lists are gone; `Vent.migrate_gather_state` strips them from old saves in `on_configuration_changed`.
 - Ghost placement (0.12.0): an `entity-ghost` of the vent bypasses the cost / worker pipeline entirely — the generic path would charge `fallback_build_cost` for a free building, demand a covering network, and lose the placer through the `player_index = nil` worker re-entry. `fulfill_ghost` special-cases it: tech gate + obstruction guard, then instant materialisation registered with the true placing player (same hiveless-placement rule as direct placement).
 
 ### Network membership via placer
@@ -196,14 +201,26 @@ Bursts are **per-player and network-scoped**. Each player on the hive force can 
 - If the placer's hive is later destroyed without replacement, the vent is collected as part of the network-collapse pass (its resolved network has no surviving hive → orphaned → destroyed).
 - If the placer repositions the hive (mine + place), the vent's resolved network follows the new hive automatically — no per-vent migration step needed because lookup is dynamic.
 
+### Feeding from storage
+
+`script/disgorge.lua` is the shared "turn stored creatures back into living units" path, used by both the vent feed and the player burst (creatures.lua). Units always spawn **at the hive** and travel from there, so the player sees the swarm leave the hive, and the cost lands on the network's stock.
+
+- `feed_from_storage(record, standing, size, hive_force)` runs inside `scan_one_vent` whenever the vent is short of a batch. It resolves the source hive via `nearest_network_hive` — the **nearest** hive of the vent's own network on the vent's surface — checks `Disgorge.available` (creature items in the network's primary chest), and releases `min(size - standing, stock)` creatures with `Disgorge.release(..., "walk")` — `go_to_location` at the vent with radius 5, which lands them inside the 8-tile gather ring. Stock always leaves the network's single shared chest, so the hive choice only decides where the bodies appear and how far they walk; `placer_hive` would have returned the placer's first tracked hive, which on a promoted multi-hive network can be the far side of the map.
+- **One outstanding request per vent.** `Disgorge.release` returns the units it created; the vent keeps them in `record.inbound` (a `unit_number → LuaEntity` map) and refuses to order more while any are still on the road. `pending_inbound` prunes entries each scan: dead units drop, and arrivals drop because an arrived unit appears in `standing` (the ring scan is the arrival test, so no second distance check is needed). Without this the vent re-ordered on every scan pass while the first batch walked, emptying the chest for one dispatch.
+- `record.inbound_deadline` (`pheromone_vent.feed_timeout_ticks`, 60 s) writes a request off, so a walker blocked by terrain or spawned at a hive across a lake cannot stall the vent forever. Long enough for a genuinely distant hive to deliver; shorter and the vent double-orders.
+- Skipped when the surface has no engineer presence (`find_dispatch_target` returns nil) — otherwise stock would be spent minting batches that could only be walked home again — and skipped when the chest is empty. An empty pool therefore means no attacks, which is the intended cost.
+- Every released creature is flagged a soldier by `Disgorge.release`, so the hive that just spat it out cannot absorb it again on the next scan pass. Without that the feed was a refund loop.
+- The burst path uses the same function with `"attack"` mode (`attack_area`, radius 16), which also fixes burst-disgorged creatures being re-absorbed by their own hive.
+
 ### Gathering and dispatch
 
-- Arrival scan runs on the unified-scan cadence (see "Performance — unified scan"). Each tick processes a fraction of vents on a rotating index. Per processed vent: one `find_entities_filtered{ position = vent.position, radius = pheromone_vent.arrival_radius, force = hive_force, type = "unit" }`. For each unit not yet in `seen_units`: add it, `gather_count += 1`.
-- When `gather_count >= attack_group_size_for(vent)`:
-  - `group = surface.create_unit_group{ position = vent.position, force = hive_force }`.
-  - For each in-radius hive-force unit (re-scanned at dispatch time): `group:add_member(unit)`.
-  - Dispatch order chain (0.12.0): `surface.find_nearest_enemy` from the vent picks the destination — engine-side, no player aim — and the group gets `attack_area` at it (radius 32, `distraction.by_enemy` so it fights whatever it meets en route) plus `start_moving()`. `set_autonomous()` is only the fallback if the command API shifts: field telemetry proved autonomy alone is a successful no-op for a script force (`autonomous=true` on every dispatch, group never moved — no pollution context for the engine's attack-group routing). Target selection is tiered (`Vent.find_dispatch_target`): `find_nearest_enemy` within `pheromone_vent.target_search_radius` (default 2000) for best routing, then a surface-wide limit-1 scan for any military-target engineer entity, then any engineer entity at all — distance never strands a full vent. Only a surface with zero engineer presence produces `dispatch_hold no_engineer_presence_on_surface`: the batch is kept, the badge stays red, retry next cooldown. Dispatch-once: `dispatched_units[id]` prevents re-conscripting a unit lingering from an earlier group (`add_member` would rip it out of that group). `add_member` is pcall-guarded per unit — a contested unit must not abort the dispatch. The burst dispatch in pheromone.lua uses the same chain.
-  - `gather_count = 0`; `seen_units` is **kept**. Dispatched units linger inside the arrival ring while their group computes a path; a wholesale reset re-counted that standing crowd as fresh arrivals and re-conscripted it into a new group on the very next scan pass (each `add_member` pulls a unit out of its previous group, destroying it before it could move) — observed in the field as `gather=105/3` with a dispatch every tick. Only never-seen units count toward the next batch; `seen_units` is wiped past 1000 entries as a memory bound. A per-vent dispatch cooldown (`pheromone_vent.dispatch_cooldown_ticks`, default 300) additionally guarantees a fired group time to leave. The full reset (count + seen) still runs when the ring is empty at dispatch time or `create_unit_group` returns nil.
+- Arrival scan runs on the unified-scan cadence (see "Performance — unified scan"). Each tick processes a fraction of vents on a rotating index. Per processed vent: one `find_entities_filtered{ position = vent.position, radius = pheromone_vent.arrival_radius, force = hive_force, type = "unit" }`, filtered in Lua to the **standing** set — units that are not hive workers and have no `parent_group` (see `script/units.lua`). `gather_count = #standing`, recomputed every pass. This is a **live count (0.12.1)**, not the 0.12.0 monotonic arrivals counter: a unit still marching in a group (this vent's last dispatch, a burst, another vent) is invisible to the vent, and a groupless unit idling in the ring for any reason is always counted and always eligible for the next dispatch. The 0.12.0 `seen_units` / `dispatched_units` id lists were the second half of the stuck-crowd bug — a biter a recruiter had peeled out of its group and walked back to the vent was already in both lists, so it was neither counted nor ever dispatched again, and hundreds accumulated around a vent showing `10/10` (the first half, the recruiter peeling, is fixed in "Recruitment → Per candidate").
+- When `#standing >= attack_group_size_for(vent)` and the per-vent cooldown (`pheromone_vent.dispatch_cooldown_ticks`, default 300) has elapsed since `last_dispatch_tick`:
+  - Target selection is tiered (`Vent.find_dispatch_target`): `find_nearest_enemy` within `pheromone_vent.target_search_radius` (default 2000) for best routing, then a surface-wide limit-1 scan for any military-target engineer entity, then any engineer entity at all — distance never strands a full vent. Only a surface with zero engineer presence produces `dispatch_hold no_engineer_presence_on_surface`: **one batch is kept** (badge stays red; the vent reads as full to the destination resolver so recruiters stop feeding it) and any surplus beyond `size` is walked to the nearest hive via `go_to_location` to be absorbed (`release_excess`). Without the release, a holding vent on an engineer-less surface accumulated every biter that ever reached it. Retry next cooldown.
+  - `group = surface.create_unit_group{ position = vent.position, force = hive_force }`, then `add_member` for exactly **`size`** standing units — one batch, however many are standing. An interim 0.12.1 build sent the entire crowd (capped at 200) per cooldown; on a nine-vent network that was ~360 biters a second marching on the engineer, and it made the batch size the mode markers and Attack Group Size tech exist to tune meaningless. `add_member` is pcall-guarded per unit — a unit that joined another script group since the scan must not abort the dispatch. Zero accepted members → the empty group is destroyed and the cooldown still starts.
+  - Every accepted member is flagged a **soldier** (`Units.mark_soldier`, see "Soldiers" below). Leftovers stay for the next wave; if the leftover crowd exceeds `pheromone_vent.release_surplus_factor × size` (3×) the excess is walked home by `release_excess` — the valve that stops a vent fed faster than it fires from growing an unbounded standing crowd.
+  - Dispatch order chain (0.12.0): the group gets `attack_area` at the engine-picked target (radius 32, `distraction.by_enemy` so it fights whatever it meets en route) plus `start_moving()`. `set_autonomous()` is only the fallback if the command API shifts: field telemetry proved autonomy alone is a successful no-op for a script force (`autonomous=true` on every dispatch, group never moved — no pollution context for the engine's attack-group routing). The burst dispatch in pheromone.lua uses the same chain.
+  - After dispatch `gather_count = #standing - added` so the badge and destination resolver reflect the departure immediately; the next scan recomputes it anyway. The members are grouped now, so nothing recounts or re-conscripts them while they path away — the cooldown only spaces the waves. A group that the engine later releases (command finished, group disbanded) leaves its members groupless wherever they stand; if that is inside a recruit box they are collected as "own" units, and if it is inside a vent ring they are simply the next batch.
   - Readiness badge: a render-object text `gathered/size` floats above each vent (red when full) — the player-facing readiness indicator. Dirty-checked on (gather, size), so quiet vents generate no render writes; the object is attached to the entity and dies with it. Dispatch telemetry logs `autonomous=<bool>` so the set_autonomous probe result is visible in the field.
 
 ### Modes
@@ -372,16 +389,17 @@ When `hm-hive-supremacy` is researched, a damage tick inflicts damage on anythin
 - Hive Spawners (auto-researched on first hive) unlocks Hive Nodes, Biter Spawners, and Spitter Spawners.
 - Hive Labs (auto-researched on first creep spread) unlocks Hive Labs.
 - Worm tier techs are researched manually, gated in order.
-- `hm-attraction-reach` is infinite: each completed level adds `shared.attraction_reach_step` (10%) to the recruitment radius. The effect is applied at runtime in `script/creatures.lua`; the `nothing` effect on the prototype is purely for the GUI description.
+- `hm-attraction-reach` is infinite: each completed level adds `shared.attraction_reach_step` (10%) to the recruitment radius AND to the half-extents of the recruit-box union that `spawner_count` is measured over (see "Token bucket"), so a level both pulls biters from further out and adds every newly-covered nest to the trickle rate. The effect is applied at runtime in `script/creatures.lua` (`reach_factor` / `recruit_bbox`); the `nothing` effect on the prototype is purely for the GUI description. Creep radius, the construction zone, and the vent / burst arrival radii are deliberately not scaled.
 - `hm-pheromone-vent` is a single-shot tech, prerequisite `hm-worms-small`, that unlocks the `hm-pheromone-vent` recipe.
 - `hm-attack-group-size` is infinite, prerequisite `hm-pheromone-vent`. Each completed level adds `pheromone_vent.tech_increment` (default 2) to `pheromone_vent.base_size`. Read at dispatch time as `tech_adjusted_base = base_size + tech_increment × completed_levels`. The `nothing` effect on the prototype is purely for the GUI description.
 
 ## Performance — unified scan, work-spread
 
 - Cadence target: `intervals.scan = 60` ticks (1s). Replaces today's `intervals.recruit = 120` and `intervals.absorb = 30` — recruit and absorb fire from the unified scan instead. Other intervals (`intervals.workers`, `intervals.creep`, `intervals.labels`, `intervals.loadout`, `intervals.supply`) are unchanged.
-- Each tick processes `ceil(N / T)` network members (hives + hive-nodes) on a rotating index, sorted deterministically by `unit_number`. N = total hives + hive-nodes. Per-tick scan count constant relative to network size — no moloch supertick.
+- Each tick processes a rotating slice of the network members (hives + hive-nodes), sorted deterministically by `unit_number`. N = total hives + hive-nodes. Per-tick scan count constant relative to network size — no moloch supertick.
+- **Fractional work-spread (0.12.1).** The slice size is `floor` of a running accumulator that gains `N / T` each tick, not `ceil(N / T)`. The ceiling form returns 1 for every `N < T` while the cursor advances a whole member per tick, so the rotation completed in `N` ticks instead of `T` — a 20-member network scanned each member every 20 ticks, tripling its recruit/absorb throughput, and a nine-vent network scanned each vent every 9 ticks (6.7×; confirmed in a field log by consecutive scans of one vent exactly 9 ticks apart, and visible to the player as a readiness badge repainting seven times a second). Populations at or above `T` were always correct, which is why it hid. The accumulator lives in `state.scan_accum` / `state.vent_scan_accum` so the cadence survives save/load.
 - Per processed member: one `find_entities_filtered` over its bbox; in-Lua dispatch to recruit / absorb / supremacy candidate registration / spawner counting (for the trickle rate of the member's network).
-- Pheromone-vent arrival scan runs on the same cadence and work-spreading: each tick processes `ceil(V / T)` vents (V = total pheromone vents). Per processed vent: one `find_entities_filtered{ position = vent.position, radius = pheromone_vent.arrival_radius, force = hive_force, type = "unit" }`.
+- Pheromone-vent arrival scan runs on the same cadence and the same fractional work-spreading (V = total pheromone vents, its own `state.vent_scan_accum`). Per processed vent: one `find_entities_filtered{ position = vent.position, radius = pheromone_vent.arrival_radius, force = hive_force, type = "unit" }`.
 
 ### Cross-hive aggregation
 
@@ -480,7 +498,7 @@ the failure handler).
 Five log lines, all gated on the `hm-debug-telemetry` **runtime-global** setting (default **off**), written to `script-output/hm-debug.txt`. The setting is read via `shared.feature_enabled("hm-debug-telemetry")` at flush time. Runtime-global instead of startup so it can be toggled mid-session — useful for catching transient lag spikes without restarting the world. End users get a quiet save folder by default; flip it on in Mod settings → Runtime when tuning.
 
 ```
-[recruit]   tick=N networks=K tokens=[t1,t2,...] R=[r1,r2,...] spawners=[s1,s2,...] group=G trickle=T skipped=S
+[recruit]   tick=N networks=K tokens=[t1,t2,...] R=[r1,r2,...] spawners=[s1,s2,...] group=G trickle=T own=O held=H settled=E deferred=D skipped=S ag_hit=A ag_miss=B ag_err=C
 [perf]      tick=N scanned=M recruit_ms=… absorb_ms=… supremacy_ms=… workers_ms=… creep_ms=… total_ms=…
 [supremacy] tick=N cache=K rebuilds=R added=A damages=D killed=Q off_creep=O no_unit_number=U
 [reconcile] tick=N cache=<name> add=A drop=D                    (only on drift)
@@ -496,6 +514,7 @@ Five log lines, all gated on the `hm-debug-telemetry` **runtime-global** setting
 | `recruit.per_spawner_per_second` | 0.05 | trickle rate per spawner in network range |
 | `recruit.bucket_cap_factor` | 10 | bucket cap = 10 × R, where R = spawner_count × per_spawner_per_second |
 | `recruit.gate_attack_groups` | false | attack-group biters bypass bucket |
+| `recruit.own_commands_per_pass` | 40 | max `set_command` calls per recruiter per pass on units the hive already owns; each is a pathfinder request |
 | `intervals.scan` | 60 | unified scan cadence |
 | `intervals.supremacy` | 60 | damage cadence |
 | `intervals.reconcile` | 600 | reconciler watchdog cadence (per-cache, round-robin) |
@@ -506,7 +525,11 @@ Five log lines, all gated on the `hm-debug-telemetry` **runtime-global** setting
 | `pheromone_vent.base_size` | 5 | base attack-group size |
 | `pheromone_vent.tech_increment` | 2 | per level |
 | `pheromone_vent.mode_factor` | `{small=0.5, default=1.0, large=2.0}` | |
-| `pheromone_vent.arrival_radius` | 6 | tiles — must be >= the `go_to_location` radius used by `command_unit_to_entity` (5) so biters that idle at the outer ring of their walk command still count as arrived; a smaller value never crosses `attack_group_size` and the vent never dispatches |
+| `pheromone_vent.arrival_radius` | 8 | tiles — the gather ring. Must be >= the `go_to_location` radius used by `command_unit_to_entity` (5) or arrivals never register. 6 was too tight for a knot parked at its own edge; 16 was tried and reached far enough to scoop biters merely walking past toward a nearby hive |
+| `pheromone_vent.release_surplus_factor` | 3 | standing crowd above this multiple of the batch size is walked home to be absorbed |
+| `pheromone_vent.feed_timeout_ticks` | 3600 | 60 s — how long a vent waits for a storage request to arrive before writing it off and ordering again |
+| `pheromone_vent.max_release_per_wave` | 50 | cap on surplus units walked home per cooldown — each is a pathfinder request |
+| `soldier_ttl_ticks` | 54000 | 15 min — how long a dispatched biter is immune to absorption and recruit-home |
 | `pheromone_vent.mode_search_radius` | 20 | tiles — target-vent search radius around the player when a mode marker is crafted |
 | `pheromone_vent.dispatch_cooldown_ticks` | 300 | minimum ticks between dispatches per vent — half of the recount-churn fix |
 

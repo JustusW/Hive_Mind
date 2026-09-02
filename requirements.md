@@ -68,9 +68,12 @@ These rules describe **recipe** placement (where the recipe shows in the craftin
 
 - Buildable anywhere. No network range requirement. No pollution cost.
 - Belongs to the network of the placing player's hive. If the player has no hive when placing, the vent dies on placement. If the player's hive is later destroyed without replacement, the vent dies with the network.
-- No recruitment range of its own. Diverts the network's incoming biter stream to itself, the same way Pheromones divert it to a player.
-- Gathers biters until the vent's `attack_group_size` arrive, then dispatches them as an attack group at the nearest engineer presence the engine can find. The hive does not aim — the engine picks the destination, and the group fights whatever it meets on the way. Distance does not matter — the hive smells the engineer anywhere on the surface. Only when the surface has no engineer presence at all does the vent hold its full batch (red counter) until there is a war to feed.
-- Trade-off is opportunity cost: every biter diverted is one the hive doesn't absorb. Place too many and the network starves.
+- No recruitment range of its own, and it does **not** feed off wild spawners. When a vent is short of a batch the **nearest hive of its network** disgorges stored creatures: they spawn at that hive and walk to the vent. Nearest, so the creatures take the shortest road and the player can see which hive is paying.
+- **One request at a time.** A vent that has asked for creatures will not ask again until that batch has arrived, died, or timed out. Otherwise a vent re-orders on every scan while the first batch is still walking and drains the whole chest for a single dispatch. The swarm visibly pours out of the hive, and every attack is paid for out of the same stock that pays for building — an empty pool means no attacks. (Before 0.12.1 vents intercepted freshly recruited wild biters instead, so war was free, the creatures came from nests rather than the hive, and a handful of vents swallowed nearly the whole recruitment stream before it could be absorbed.)
+- Gathers biters until the vent's `attack_group_size` are standing at it, then dispatches them as an attack group at the nearest engineer presence the engine can find. The hive does not aim — the engine picks the destination, and the group fights whatever it meets on the way. Distance does not matter — the hive smells the engineer anywhere on the surface. Only when the surface has no engineer presence at all does the vent hold its full batch (red counter) until there is a war to feed.
+- **Nothing gets stuck at a vent.** The gathered count is whatever is actually standing in the vent's ring and not already marching, so a biter that idles at a vent for any reason is part of the next dispatch. Each dispatch sends exactly one batch; leftovers wait for the next wave, and a crowd that grows past three batches is walked home to be absorbed. A vent holding for want of a target keeps one batch on standby and releases the rest the same way.
+- **Biters sent to war are spent.** Once a vent or a burst dispatches a biter it is a soldier: no hive or node will absorb it or walk it home, even after the engine disbands its attack group (which happens within seconds). A soldier left standing at a vent is simply part of the next batch. The only way back into the food pool is the surplus release above.
+- Trade-off is direct cost: every batch is drawn from stored creatures, which are the same stock that pays for buildings and science. Place too many vents and the pool drains into the war instead of the base.
 - Per-vent mode: `small` / `default` / `large`. Multiplies `attack_group_size` by `0.5×` / `1×` / `2×`. Set via marker-item recipe (same UX as Pheromones).
 
 ### Pheromone Vent — non-goals
@@ -88,7 +91,7 @@ These rules describe **recipe** placement (where the recipe shows in the craftin
 
 ## Network
 
-- Each Hive recruits creatures inside its 100×100 box. Each Hive Node also recruits, inside its own 50×50 box. Both are scaled by the infinite **Attraction Reach** tech (+10% per level), so dropping nodes is the way to spread recruitment outward across the map.
+- Each Hive recruits creatures inside its 100×100 box. Each Hive Node also recruits, inside its own 50×50 box. Both are scaled by the infinite **Attraction Reach** tech (+10% per level), and the nests counted for the trickle rate are the nests inside that scaled reach — so a Reach level both pulls biters from further out and raises income wherever nests sit just beyond the box. Dropping nodes is still the way to spread recruitment outward across the map; Reach is the way to thicken it in place.
 - Units recruited from a hive walk to that hive. Units recruited from a node walk to the nearest hive on the same surface (nodes have no storage of their own). Pheromone vents on the network divert nearby recruited units to themselves instead.
 - Each Hive and Hive Node has a 100×100 / 50×50 construction zone where it builds. Connected zones extend the network.
 - Connected hives and nodes share one resource pool.
@@ -102,7 +105,9 @@ These rules describe **recipe** placement (where the recipe shows in the craftin
 
 - Without pollution: a steady trickle of biters wanders into the network. Trickle rate scales with the number of spawners (any `unit-spawner`, hive-placed or wild) inside the network's combined recruit range. Default 0.05 biters per second per spawner. More spawners in range → more biters available; no spawners → no trickle.
 - The trickle pool is shared across all hives, hive nodes, and pheromone vents in the network.
-- With pollution: any biter the engine attached to an attack group is recruited immediately, no quota, on top of the trickle. *Known gap (as of 0.9.24): attack-group detection is currently inactive — every available API path for asking "is this unit in an attack group?" raises on the running engine, so the bypass is a no-op and pollution-driven biters consume trickle tokens like the rest. Adoption of `on_unit_added_to_group` is the planned fix.*
+- With pollution: any biter the engine attached to an attack group is recruited immediately, no quota, on top of the trickle.
+- Biters the hive already owns never cost a second token. A hive-force biter inside a recruit box is redirected for free (toward a vent, a burst, or home).
+- **Dispatched groups are left alone.** Biters marching in an attack group the hive itself sent out (from a Pheromone Vent or a Release Pheromones burst) are neither re-recruited nor absorbed by any hive or node along their path. Only after the engine releases them from their group do they become ordinary hive biters again and drift home when they cross a recruit box.
 - Pheromones still override.
 
 ## Network collapse

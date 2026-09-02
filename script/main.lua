@@ -32,6 +32,7 @@ local Anchor    = require("script.anchor")
 local Promote   = require("script.promote")
 local Reconcile = require("script.reconcile")
 local Guidance  = require("script.guidance")
+local Units     = require("script.units")
 local ForbiddenZone = require("script.forbidden_zone")
 
 -- ── Tick scheduler ───────────────────────────────────────────────────────────
@@ -69,7 +70,12 @@ local function on_tick(event)
   -- Reconciler watchdog: one cache verified per cadence, round-robin.
   -- Bounded cost (one rebuild per 600 ticks); event-driven invalidations
   -- remain the source of truth.
-  if tick % shared.intervals.reconcile == 0 then Telemetry.measure("reconcile", Reconcile.tick)              end
+  if tick % shared.intervals.reconcile == 0 then
+    Telemetry.measure("reconcile", Reconcile.tick)
+    -- Drop expired soldier flags (script/units.lua). Integer-keyed table,
+    -- full walk every 10 s — the only thing keeping dead soldiers' ids around.
+    Telemetry.measure("soldiers", Units.prune_soldiers)
+  end
 
   Telemetry.measure("debug", Debug.tick)
 
@@ -163,6 +169,12 @@ script.on_configuration_changed(function()
   -- be picked up as still-active) and strip stranded hm-pheromones items
   -- left in joined players' inventories by the un-consumed-item bug.
   Pheromone.reset()
+
+  -- Vent gather state (0.12.1): the count is live now; drop the old
+  -- seen_units / dispatched_units id lists from every vent record. A save
+  -- carrying a stuck crowd around a vent gets that crowd counted — and
+  -- dispatched or sent home — on the first scan pass after load.
+  Vent.migrate_gather_state()
 
   -- Clean up the previous version's per-hive render-object labels. The
   -- pollution read-out is now a per-player GUI element (see labels.lua).

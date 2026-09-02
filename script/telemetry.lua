@@ -18,8 +18,13 @@ local M = {}
 local timings = {}
 local scanned = 0
 
--- Per-flush counters for the [recruit] line.
-local recruit_counts = { group = 0, trickle = 0, skipped = 0 }
+-- Per-flush counters for the [recruit] line. See recruit_around in
+-- creatures.lua for the four outcomes: group (enemy attack-group member,
+-- bucket bypass), trickle (token paid), own (already ours, re-commanded
+-- for free), held (ours and marching in a dispatched group — untouched),
+-- skipped (no token).
+local recruit_counts = { group = 0, trickle = 0, own = 0, held = 0,
+                         soldier = 0, settled = 0, deferred = 0, skipped = 0 }
 
 -- Per-flush operation counters for the [perf] line. Complement to ms timings,
 -- which are zero-floored under ~15 ms on Windows os.clock granularity. Op
@@ -32,14 +37,14 @@ local op_counts = {
   dispatch     = 0,  -- pheromone-vent dispatches
 }
 
--- Probe counters for the attack-group bypass. Tells us whether the
--- commandable.unit_group / commandable.group property ever resolves on the
--- current Factorio build.
+-- Probe counters for the attack-group bypass. Tells us whether
+-- LuaCommandable.parent_group resolves on the current Factorio build
+-- (creatures.lua parent_group_of). Counted for enemy-force candidates only;
+-- the hive-force group check reports through the `held` recruit counter.
 local probe_counts = {
-  ag_unit_group_hit = 0,  -- c.unit_group returned a valid group
-  ag_group_hit      = 0,  -- c.unit_group failed/nil; c.group returned a valid group
-  ag_miss           = 0,  -- neither resolved (most defenders)
-  ag_pcall_err      = 0   -- both raised — engine doesn't expose either
+  ag_hit  = 0,  -- parent_group returned a valid group
+  ag_miss = 0,  -- parent_group was nil (most defenders)
+  ag_err  = 0   -- the read raised — engine doesn't expose the property
 }
 
 -- Per-flush supremacy probes. Lets us see whether the cache is being filled,
@@ -178,29 +183,37 @@ function M.flush_recruit(tick)
   end
 
   local line = string.format(
-    "[recruit] tick=%d networks=%d tokens=%s R=%s spawners=%s group=%d trickle=%d skipped=%d ag_ug=%d ag_g=%d ag_miss=%d ag_err=%d",
+    "[recruit] tick=%d networks=%d tokens=%s R=%s spawners=%s group=%d trickle=%d own=%d held=%d soldier=%d settled=%d deferred=%d skipped=%d ag_hit=%d ag_miss=%d ag_err=%d",
     tick,
     #keys,
     arr_to_str(tokens),
     arr_to_str(Rs),
     arr_to_str(spawners),
-    recruit_counts.group   or 0,
-    recruit_counts.trickle or 0,
-    recruit_counts.skipped or 0,
-    probe_counts.ag_unit_group_hit or 0,
-    probe_counts.ag_group_hit      or 0,
-    probe_counts.ag_miss           or 0,
-    probe_counts.ag_pcall_err      or 0
+    recruit_counts.group    or 0,
+    recruit_counts.trickle  or 0,
+    recruit_counts.own      or 0,
+    recruit_counts.held     or 0,
+    recruit_counts.soldier  or 0,
+    recruit_counts.settled  or 0,
+    recruit_counts.deferred or 0,
+    recruit_counts.skipped  or 0,
+    probe_counts.ag_hit  or 0,
+    probe_counts.ag_miss or 0,
+    probe_counts.ag_err  or 0
   )
   helpers.write_file("hm-debug.txt", line .. "\n", true)
 
   recruit_counts.group   = 0
   recruit_counts.trickle = 0
-  recruit_counts.skipped = 0
-  probe_counts.ag_unit_group_hit = 0
-  probe_counts.ag_group_hit      = 0
-  probe_counts.ag_miss           = 0
-  probe_counts.ag_pcall_err      = 0
+  recruit_counts.own      = 0
+  recruit_counts.held     = 0
+  recruit_counts.soldier  = 0
+  recruit_counts.settled  = 0
+  recruit_counts.deferred = 0
+  recruit_counts.skipped  = 0
+  probe_counts.ag_hit  = 0
+  probe_counts.ag_miss = 0
+  probe_counts.ag_err  = 0
 end
 
 -- Reset every profiler so the next flush window starts fresh. NB: Factorio

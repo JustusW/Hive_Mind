@@ -23,6 +23,7 @@ local Safe      = require("script.safe")
 -- For find_dispatch_target (shared dispatch-target selection). No cycle:
 -- vent.lua does not require pheromone.
 local Vent      = require("script.vent")
+local Units     = require("script.units")
 
 local M = {}
 
@@ -273,7 +274,13 @@ local function dispatch(s, burst)
           -- not abort the dispatch. Raw pcall — the success bit feeds the
           -- member count.
           local ok = pcall(group.add_member, unit)
-          if ok then member_count = member_count + 1 end
+          if ok then
+            -- Spent on war, same rule as a vent dispatch: the engine
+            -- disbands the group within seconds and the released members
+            -- must not be eaten by the nearest hive (script/units.lua).
+            Units.mark_soldier(unit)
+            member_count = member_count + 1
+          end
         end
       end
     end

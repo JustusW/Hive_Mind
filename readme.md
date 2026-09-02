@@ -43,7 +43,7 @@ Human territory repels the director: chunks near engineer structures are closed 
 
 ## Research
 
-All hive research runs on Pollution Science Packs. Hive Spawners (auto: first hive) and Hive Labs (auto: first creep) unlock from gameplay; worm tiers, Hive Supremacy, Pheromone Vent, Attack Group Size (infinite, +2 per level), and Attraction Reach (infinite, +10% recruit radius per level) are researched in the lab. The vanilla tree is hidden.
+All hive research runs on Pollution Science Packs. Hive Spawners (auto: first hive) and Hive Labs (auto: first creep) unlock from gameplay; worm tiers, Hive Supremacy, Pheromone Vent, Attack Group Size (infinite, +2 per level), and Attraction Reach (infinite, +10% reach per level for every hive and node, pulling more nests into the trickle) are researched in the lab. The vanilla tree is hidden.
 
 ## Multiplayer
 

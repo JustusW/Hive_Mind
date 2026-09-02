@@ -10,15 +10,25 @@
 --   pollution_generators [unit_number]               = entity
 --   hive_roles           [entity_name][role]         = true
 --   scan_cursor          number (rotating index for the unified scan, 0.9.0)
+--   scan_accum           number (fractional work-spread accumulator; members processed per tick = floor of it)
+--   vent_scan_accum      number (same, for the pheromone-vent arrival scan)
 --   reconcile_cursor     number (round-robin index over registered caches; reconciler watchdog)
 --   supremacy_candidates [member_unit_number] = { last_scan_tick, entries[entity_unit_number] = {...} }
 --   recruit_buckets      [network_key]        = { tokens, last_tick, spawner_count, spawner_count_tick }
---   pheromone_vents      [unit_number]        = { entity, placer_player_index, gather_count, seen_units, dispatched_units, mode, last_dispatch_tick, badge_id/badge_gather/badge_size }
+--   pheromone_vents      [unit_number]        = { entity, placer_player_index, gather_count, mode, last_dispatch_tick,
+--                                                 inbound = {[unit_number] = LuaEntity}, inbound_deadline, badge_id/badge_gather/badge_size }
+--                        `inbound` is the vent's outstanding storage request — creatures disgorged at the nearest hive and
+--                        walking in. A vent will not order more while any are still on the road (vent.lua → pending_inbound).
+--                        (gather_count is recomputed live each scan from the groupless units in the ring — see vent.lua; the
+--                         pre-0.12.1 seen_units / dispatched_units id lists are gone, Vent.migrate_gather_state strips them)
 --   vent_cursor          number (rotating index for the per-tick vent arrival scan, 0.9.0)
 --   active_pheromones    { [player_index] = { caster_player_index, surface_index, position, target_size, gather_count, seen_units, started_tick, disgorged } }
 --                        (replaces the earlier singleton active_pheromone — see design.md "Player pheromone burst" for the MP rationale)
 --   pending_anchor_constructions [unit_number] = { entity, owner_player_index, deadline_tick }
 --   guidance             { seen = { [<milestone>] = true } } — first-time onboarding flags
+--   soldiers             [unit_number] = expiry_tick — units dispatched to war by a vent or burst.
+--                        Never absorbed or walked home while flagged; see script/units.lua for why
+--                        live group membership alone is not enough (the engine disbands groups in seconds).
 --   recede_queue         list of in-flight creep-recede jobs, drained by Creep.recede_tick
 --   telemetry_recruit    transient counters reset on scan flush
 --
@@ -54,6 +64,9 @@ function M.get()
   if not state.hive_storage          then state.hive_storage          = {} end
   if not state.hive_labs             then state.hive_labs             = {} end
   if state.scan_cursor               == nil then state.scan_cursor      = 0  end
+  -- Fractional work-spread accumulators (see Scan.tick / Vent.tick).
+  if state.scan_accum                == nil then state.scan_accum       = 0  end
+  if state.vent_scan_accum           == nil then state.vent_scan_accum  = 0  end
   if state.reconcile_cursor          == nil then state.reconcile_cursor = 0  end
   if not state.supremacy_candidates  then state.supremacy_candidates  = {} end
   if not state.recruit_buckets       then state.recruit_buckets       = {} end
@@ -62,6 +75,7 @@ function M.get()
   if not state.pending_anchor_constructions then state.pending_anchor_constructions = {} end
   if not state.guidance              then state.guidance              = { seen = {} } end
   if not state.guidance.seen         then state.guidance.seen         = {} end
+  if not state.soldiers              then state.soldiers              = {} end
   if not state.recede_queue          then state.recede_queue          = {} end
   if not state.active_pheromones     then state.active_pheromones     = {} end
   -- Drop the legacy singleton if a save predates the per-player rewrite.
