@@ -228,7 +228,7 @@ local function refill_loadout(player)
     local current = player.get_quick_bar_slot(page, index)
     local current_name = current and current.filter and current.filter.name
     if current_name ~= item_name then
-      player.set_quick_bar_slot(item_name, page, index)
+      player.set_quick_bar_slot(page, index, item_name)
     end
   end
 end
