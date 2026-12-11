@@ -1,5 +1,6 @@
 local shared = require("shared")
 local space_age_assets = require("data.prototypes.space_age_assets")
+local hive_art = require("data.prototypes.hive_art")
 
 local science_proto  = data.raw["item"]["automation-science-pack"] or data.raw["tool"] and data.raw["tool"]["automation-science-pack"]  -- 2.1: science packs are plain items
 local biter_proto    = data.raw["unit"]["small-biter"]
@@ -45,7 +46,7 @@ local prototypes =
     name = shared.items.hive_node,
     localised_name = {"item-name." .. shared.items.hive_node},
     localised_description = build_cost_description(shared.build_costs[shared.entities.hive_node]),
-    icon = space_age_assets.gleba_spawner_small_icon,
+    icon = hive_art.node_icon,
     icon_size = space_age_assets.icon_size,
     subgroup = "defensive-structure",
     order = "z[hive]-b[hive-node]",
@@ -111,7 +112,7 @@ local prototypes =
     localised_name = {"item-name." .. shared.items.pheromone_vent},
     localised_description = build_cost_description(0),
     icons = {{
-      icon = space_age_assets.gleba_spawner_small_icon,
+      icon = hive_art.node_icon,
       icon_size = space_age_assets.icon_size,
       tint = {r = 0.85, g = 0.10, b = 0.10, a = 1}
     }},
@@ -188,7 +189,7 @@ for _, mode in pairs(shared.vent_modes) do
     localised_name = {"item-name." .. shared.vent_mode_marker[mode]},
     localised_description = {"item-description." .. shared.vent_mode_marker[mode]},
     icons = {{
-      icon = space_age_assets.gleba_spawner_small_icon,
+      icon = hive_art.node_icon,
       icon_size = space_age_assets.icon_size,
       tint = vent_mode_tints[mode]
     }},

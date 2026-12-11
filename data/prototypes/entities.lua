@@ -1,5 +1,6 @@
 local shared = require("shared")
 local space_age_assets = require("data.prototypes.space_age_assets")
+local hive_art = require("data.prototypes.hive_art")
 
 -- ── Sprite helpers ────────────────────────────────────────────────────────────
 
@@ -182,7 +183,7 @@ hive_node.energy_source         = {type = "void"}
 hive_node.energy_usage          = "1W"
 hive_node.charging_energy       = "1MW"
 hive_node.recharge_minimum      = "1MJ"
-hive_node.icon                  = space_age_assets.gleba_spawner_small_icon
+hive_node.icon                  = hive_art.node_icon
 hive_node.icon_size             = space_age_assets.icon_size
 hive_node.icons                 = nil
 hide_sprite(hive_node.base)
@@ -191,7 +192,7 @@ hide_sprite(hive_node.door_animation_up)
 hide_sprite(hive_node.door_animation_down)
 hide_sprite(hive_node.recharging_animation)
 hive_node.recharging_light      = nil
-hive_node.base_animation        = space_age_assets.gleba_spawner_small_animation()
+hive_node.base_animation        = hive_art.node_animation()
 hive_node.collision_box         = hive_node_collision
 hive_node.selection_box         = hive_node_selection
 lock_decon(hive_node)
@@ -219,7 +220,7 @@ pheromone_vent.energy_source         = {type = "void"}
 pheromone_vent.energy_usage          = "1W"
 pheromone_vent.charging_energy       = "1MW"
 pheromone_vent.recharge_minimum      = "1MJ"
-pheromone_vent.icon                  = space_age_assets.gleba_spawner_small_icon
+pheromone_vent.icon                  = hive_art.node_icon
 pheromone_vent.icon_size             = space_age_assets.icon_size
 pheromone_vent.icons                 = nil
 -- Walk-through. The vent's whole job is to be stood on: biters disgorged
@@ -242,7 +243,7 @@ hide_sprite(pheromone_vent.door_animation_down)
 hide_sprite(pheromone_vent.recharging_animation)
 pheromone_vent.recharging_light      = nil
 do
-  local anim = space_age_assets.gleba_spawner_small_animation()
+  local anim = hive_art.node_animation()
   tint_sprite(anim, pheromone_vent_tint)
   pheromone_vent.base_animation      = anim
 end
@@ -300,7 +301,8 @@ hive_worker.movement_speed          = (hive_worker.movement_speed or 0.05) * 1.5
 hive_worker.distraction_cooldown    = 0
 hive_worker.pollution_to_join_attack = nil
 hive_worker.spawning_time_modifier  = nil
-space_age_assets.apply_wriggler_unit(hive_worker)
+space_age_assets.apply_wriggler_unit(hive_worker)  -- wriggler sounds and behaviour
+hive_art.apply_crawler(hive_worker)                -- own look (Blight Drone)
 
 -- ── Hive Storage Chest (invisible) ────────────────────────────────────────────
 -- Functional passive-provider chest placed beside every hive. The visible hive
