@@ -4,6 +4,10 @@ Date: 2026-12-11
   Major:
     - Factorio 2.1. The mod now requires Factorio 2.1 and no longer loads on 2.0.
     - Requires ownership of Space Age (the hive uses Space Age graphics, which Wube allows for mods that require the expansion). The Space Age mod itself does not need to be enabled.
+  Graphics:
+    - Hive Nodes and Pheromone Vents are a pulsing flesh blob, about three tiles across instead of one and a half.
+    - Hive workers are a crawling blight drone instead of the Space Age wriggler.
+    - Every hive technology and the pollution, pheromone, promote-node and pollution science items have their own icons instead of borrowed vanilla ones.
   Bugfixes:
     - Anchor hives and promoted hives can no longer be mined on Factorio 2.1. The script lock used an API write that 2.1 removed; the failure was caught silently, which would have left them minable.
     - The director's quick bar is filled again on Factorio 2.1 (the quick bar API now addresses slots by page and slot).
