@@ -1,6 +1,2 @@
-.vscode/settings.json
-.factorio-dev/
-.cowork/
-dist/
-tmp/
-notes/
+# Release-relevant only: this repository holds exactly what ships in the mod zip.
+# Docs, tools and dev profiles live in the parent folder (local tooling repo).
