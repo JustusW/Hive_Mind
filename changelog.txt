@@ -1,4 +1,15 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.13.0
+Date: 2026-12-11
+  Major:
+    - Factorio 2.1. The mod now requires Factorio 2.1 and no longer loads on 2.0.
+  Bugfixes:
+    - Anchor hives and promoted hives can no longer be mined on Factorio 2.1. The script lock used an API write that 2.1 removed; the failure was caught silently, which would have left them minable.
+    - The director's quick bar is filled again on Factorio 2.1 (the quick bar API now addresses slots by page and slot).
+    - Hive supremacy damage scales with the target's maximum health again instead of its current health (the prototype health read changed in 2.1).
+    - Hive labels use the intended heading font.
+    - The Pollution Science Pack is built from the red science pack again: Factorio 2.1 turned science packs into plain items, and the mod failed to load until it looked there.
+---------------------------------------------------------------------------------------------------
 Version: 0.12.1
 Date: 2026-09-02
   Major:
