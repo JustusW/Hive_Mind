@@ -65,7 +65,7 @@ local SKIP_TYPE = {
 local function safe_max_health(entity)
   local proto = entity.prototype
   if proto then
-    local h = Safe.call("supremacy.max_health", function() return proto.max_health end)
+    local h = Safe.call("supremacy.max_health", function() return proto.get_max_health(entity.quality) end)  -- 2.1: method, per quality
     if h and h > 0 then return h end
   end
   if entity.health and entity.health > 0 then return entity.health end

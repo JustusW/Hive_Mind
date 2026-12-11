@@ -220,10 +220,15 @@ local function refill_loadout(player)
     end
   end
 
+  -- 2.1: quick bar slots are addressed by page and slot (10 per page), and
+  -- the read returns a QuickBarSlot table ({type, filter = {name}}).
   for slot, item_name in ipairs(quickbar) do
-    local current = player.get_quick_bar_slot(slot)
-    if not (current and current.name == item_name) then
-      player.set_quick_bar_slot(slot, item_name)
+    local page = math.floor((slot - 1) / 10) + 1
+    local index = (slot - 1) % 10 + 1
+    local current = player.get_quick_bar_slot(page, index)
+    local current_name = current and current.filter and current.filter.name
+    if current_name ~= item_name then
+      player.set_quick_bar_slot(item_name, page, index)
     end
   end
 end

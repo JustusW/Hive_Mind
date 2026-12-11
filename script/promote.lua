@@ -103,7 +103,7 @@ local function swap_node_for_hive(node, player_index)
   -- a demotion path that was never wired up — which also let a player
   -- inside their own 30-second unlocked permission window mine a promoted
   -- hive straight into the restore path.
-  Safe.call("promote.minable_lock", function() hive.minable = false end)
+  Safe.call("promote.minable_lock", function() hive.minable_flag = false end)  -- 2.1: minable is read-only
 
   return hive
 end

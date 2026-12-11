@@ -72,7 +72,7 @@ local function ensure_label(player)
   -- 2× default size so the read-out is legible without squinting at the
   -- top bar. heading-1-label is the largest built-in label style; if a
   -- future Factorio version drops it, fall through silently.
-  Safe.call("labels.heading_font", function() label.style.font = "heading-1-label" end)
+  Safe.call("labels.heading_font", function() label.style.font = "heading-1" end)
   return label
 end
 

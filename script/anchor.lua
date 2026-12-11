@@ -206,7 +206,7 @@ local function complete(entity, hive_record)
   -- depth against scripted mining or any future code path that bypasses
   -- the permission gate. Routed through Safe because LuaEntity.minable
   -- is writable in 2.0 but historically had quirks across versions.
-  Safe.call("anchor.minable_lock", function() entity.minable = false end)
+  Safe.call("anchor.minable_lock", function() entity.minable_flag = false end)  -- 2.1: minable is read-only
 
   -- Trigger the same gameplay-event unlocks the original on_hive_placed
   -- ran at placement time, but now that the hive is "live". Recipe enables

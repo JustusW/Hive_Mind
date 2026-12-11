@@ -1,7 +1,7 @@
 local shared = require("shared")
 local space_age_assets = require("data.prototypes.space_age_assets")
 
-local science_proto  = data.raw["tool"]["automation-science-pack"]
+local science_proto  = data.raw["item"]["automation-science-pack"] or data.raw["tool"] and data.raw["tool"]["automation-science-pack"]  -- 2.1: science packs are plain items
 local biter_proto    = data.raw["unit"]["small-biter"]
 local spawner_proto  = data.raw["unit-spawner"]["biter-spawner"]
 
