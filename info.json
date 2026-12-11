@@ -7,5 +7,6 @@
   "homepage": "",
   "description": "Direct a biter hive: recruit creatures, sacrifice them to build, research with pollution.",
   "dependencies": ["base >= 2.1"],
-  "factorio_version": "2.1"
+  "factorio_version": "2.1",
+  "spoiling_required": true
 }
